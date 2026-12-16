@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HA Magic Mirror</string>
+    <string name="settings_title">Mirror Einstellungen</string>
+    <string name="demo_hint">Demo-Modus • Long-Press für Einstellungen</string>
+    <string name="ha_connecting">Verbinde mit Home Assistant…</string>
+    <string name="ha_disconnected">Home Assistant getrennt</string>
+</resources>
