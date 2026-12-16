@@ -36,10 +36,13 @@ class TodoParserTest {
         val items = (msg as HaServerMessage.TodoItemsResponse).itemsByEntity["todo.einkaufsliste"]!!
         assertEquals(5, items.size)
 
-        assertEquals("Milch", items[0].summary)
+        assertEquals("Kaffee", items[0].summary)
+        assertEquals("2026-12-17", items[0].due)
+        assertEquals("17.12.2026", items[0].formattedDue())
         assertFalse(items[0].isCompleted)
-        assertEquals("Kaffee", items[1].summary)
-        assertEquals("2026-12-17", items[1].due)
+
+        assertEquals("Milch", items[1].summary)
+        assertFalse(items[1].isCompleted)
 
         assertEquals("Alt 2", items[2].summary)
         assertTrue(items[2].isCompleted)

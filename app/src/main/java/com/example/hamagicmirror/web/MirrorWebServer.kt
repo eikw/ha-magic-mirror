@@ -417,7 +417,9 @@ class MirrorWebServer(
   button { background:#2a6df4; color:#fff; border:none; border-radius:6px; padding:10px 16px; font-size:14px; cursor:pointer; }
   button.sec { background:#2a2a2a; }
   button.del { background:#6e2222; flex:0 0 auto; min-width:auto; padding:8px 12px; }
-  .widget-item { display:grid; grid-template-columns:2fr 1.1fr 1.1fr 1.1fr 1.1fr auto; gap:8px; margin-bottom:8px; }
+  button.ord { background:#2a2a2a; flex:0 0 auto; min-width:auto; padding:8px 10px; }
+  .widget-actions { display:flex; gap:4px; }
+  .widget-item { display:grid; grid-template-columns:2fr 1.1fr 1.1fr 1.1fr 1.1fr auto; gap:8px; margin-bottom:8px; align-items:center; }
   @media(max-width:640px){ .widget-item{ grid-template-columns:1fr; } }
   .status { font-size:13px; color:#8fd18f; margin-left:10px; }
   .pill { display:inline-block; background:#222; border:1px solid #333; padding:3px 8px; border-radius:999px; font-size:12px; color:#ccc; }
@@ -494,7 +496,10 @@ class MirrorWebServer(
     </div>
     <datalist id="haEntitiesList"></datalist>
     <div id="widgetsContainer"></div>
-    <button type="button" class="sec" onclick="addWidgetRow()">+ Widget hinzufügen</button>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="sec" onclick="addWidgetRow()">+ Widget hinzufügen</button>
+      <button type="button" class="sec" onclick="sortByZone()">Nach Zonen gruppieren</button>
+    </div>
   </div>
 
   <div class="row">
@@ -589,8 +594,48 @@ function addWidgetRow(w = {entityId:'', label:'', iconOverride:'', zone:'TOP_RIG
     '<input placeholder="mdi:icon (optional)" value="'+esc(w.iconOverride)+'">' +
     '<select>' + ZONES.map(z => '<option value="'+z+'"'+(w.zone===z?' selected':'')+'>'+z+'</option>').join('') + '</select>' +
     '<select>' + MODES.map(m => '<option value="'+m[0]+'"'+(modeVal===m[0]?' selected':'')+'>'+m[1]+'</option>').join('') + '</select>' +
-    '<button type="button" class="del" onclick="this.parentElement.remove()">✕</button>';
+    '<div class="widget-actions">' +
+      '<button type="button" class="ord" title="Nach oben" onclick="moveWidget(this,-1)">↑</button>' +
+      '<button type="button" class="ord" title="Nach unten" onclick="moveWidget(this,1)">↓</button>' +
+      '<button type="button" class="del" title="Entfernen" onclick="this.closest(\'.widget-item\').remove()">✕</button>' +
+    '</div>';
   c.appendChild(div);
+}
+
+function moveWidget(btn, dir) {
+  const row = btn.closest('.widget-item');
+  const container = row.parentElement;
+  const rows = Array.from(container.children);
+  const idx = rows.indexOf(row);
+  const zone = row.querySelectorAll('select')[0].value;
+  let targetIdx = -1;
+  for (let i = idx + dir; i >= 0 && i < rows.length; i += dir) {
+    if (rows[i].querySelectorAll('select')[0].value === zone) {
+      targetIdx = i;
+      break;
+    }
+  }
+  if (targetIdx === -1) {
+    targetIdx = idx + dir;
+  }
+  if (targetIdx < 0 || targetIdx >= rows.length) return;
+  const targetRow = rows[targetIdx];
+  if (dir < 0) {
+    container.insertBefore(row, targetRow);
+  } else {
+    container.insertBefore(row, targetRow.nextSibling);
+  }
+}
+
+function sortByZone() {
+  const container = document.getElementById('widgetsContainer');
+  const rows = Array.from(container.children);
+  rows.sort((a, b) => {
+    const za = ZONES.indexOf(a.querySelectorAll('select')[0].value);
+    const zb = ZONES.indexOf(b.querySelectorAll('select')[0].value);
+    return za - zb;
+  });
+  rows.forEach(r => container.appendChild(r));
 }
 
 function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }

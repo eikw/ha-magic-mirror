@@ -119,6 +119,18 @@ class MirrorActivity :
             mainHandler.postDelayed(this, PIXEL_SHIFT_INTERVAL_MS)
         }
     }
+    private val todoPollRunnable = object : Runnable {
+        override fun run() {
+            if (haConnected) {
+                widgets
+                    .filter { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.TODO_LIST }
+                    .map { it.entityId }
+                    .distinct()
+                    .forEach { haClient?.requestTodoItems(it) }
+            }
+            mainHandler.postDelayed(this, TODO_POLL_INTERVAL_MS)
+        }
+    }
     private val coverCache = HashMap<String, Bitmap>()
     private val coverLoading = HashSet<String>()
     private val coverHttpClient by lazy {
@@ -231,6 +243,12 @@ class MirrorActivity :
 
         applyNotificationBannerPosition()
         schedulePixelShift()
+        mainHandler.removeCallbacks(todoPollRunnable)
+        if (prefs.isHaConfigured() &&
+            widgets.any { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.TODO_LIST }
+        ) {
+            mainHandler.postDelayed(todoPollRunnable, TODO_POLL_INTERVAL_MS)
+        }
 
         if (prefs.isHaConfigured()) {
             demoPanel.visibility = View.GONE
@@ -279,6 +297,7 @@ class MirrorActivity :
 
     private fun stopServices() {
         mainHandler.removeCallbacks(pixelShiftRunnable)
+        mainHandler.removeCallbacks(todoPollRunnable)
         for ((_, runnable) in activeNotifications.values) {
             runnable?.let { mainHandler.removeCallbacks(it) }
         }
@@ -338,6 +357,12 @@ class MirrorActivity :
         applyClockVisibility(clockVisible)
         applyNotificationBannerPosition()
         schedulePixelShift()
+        mainHandler.removeCallbacks(todoPollRunnable)
+        if (prefs.isHaConfigured() &&
+            widgets.any { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.TODO_LIST }
+        ) {
+            mainHandler.postDelayed(todoPollRunnable, TODO_POLL_INTERVAL_MS)
+        }
         renderAllZones()
         espHomeServer?.updateAndBroadcast(
             newDisplayEnabled = displayEnabled,
@@ -1530,7 +1555,11 @@ class MirrorActivity :
             val completed = item.isCompleted
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                this.gravity = gravity or Gravity.CENTER_VERTICAL
+                this.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setPadding(dp(6), dp(6), dp(6), dp(6))
                 isClickable = !completed
                 isFocusable = !completed
@@ -1550,10 +1579,16 @@ class MirrorActivity :
             }
             row.addView(iconView)
 
-            val labelText = if (item.due.isNotEmpty()) "${item.summary} (${item.due})" else item.summary
+            val dueFormatted = item.formattedDue()
             val textView = TextView(this).apply {
                 typeface = lightTextTypeface
-                text = labelText
+                text = item.summary
+                this.gravity = Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
                 setTextColor(if (completed) Color.parseColor("#555555") else Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
                 if (completed) {
@@ -1562,19 +1597,62 @@ class MirrorActivity :
             }
             row.addView(textView)
 
+            var dueView: TextView? = null
+            if (dueFormatted.isNotEmpty()) {
+                dueView = TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = dueFormatted
+                    this.gravity = Gravity.END
+                    setTextColor(Color.parseColor(if (completed) "#444444" else "#777777"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(14f))
+                    setPadding(dp(16), 0, 0, 0)
+                    if (completed) {
+                        paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                    }
+                }
+                row.addView(dueView)
+            }
+
             if (!completed) {
                 row.setOnClickListener { view ->
-                    view.alpha = 0.45f
-                    view.animate().alpha(1.0f).setDuration(150L).start()
+                    view.isClickable = false
                     if (checkedGlyph.isNotEmpty() && mdiTypeface != null) {
                         iconView.text = checkedGlyph
                     } else {
                         iconView.text = "☑"
                     }
+                    iconView.setTextColor(Color.parseColor("#AAAAAA"))
+                    iconView.animate()
+                        .scaleX(1.28f)
+                        .scaleY(1.28f)
+                        .setDuration(110L)
+                        .withEndAction {
+                            iconView.animate()
+                                .scaleX(1.0f)
+                                .scaleY(1.0f)
+                                .setDuration(110L)
+                                .start()
+                        }
+                        .start()
+
                     textView.paintFlags = textView.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
                     textView.setTextColor(Color.parseColor("#555555"))
+                    dueView?.let { dv ->
+                        dv.paintFlags = dv.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                        dv.setTextColor(Color.parseColor("#444444"))
+                    }
+                    view.animate()
+                        .alpha(0.55f)
+                        .translationX(dpFloat(6f))
+                        .setDuration(220L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            view.animate().translationX(0f).alpha(1.0f).setDuration(150L).start()
+                        }
+                        .start()
+
                     haClient?.completeTodoItem(widget.entityId, item.identifier())
-                    view.postDelayed({ haClient?.requestTodoItems(widget.entityId) }, 450L)
+                    view.postDelayed({ haClient?.requestTodoItems(widget.entityId) }, 480L)
                 }
             }
 
@@ -1935,5 +2013,6 @@ class MirrorActivity :
 
     companion object {
         private const val PIXEL_SHIFT_INTERVAL_MS = 3 * 60 * 1000L
+        private const val TODO_POLL_INTERVAL_MS = 30 * 1000L
     }
 }
