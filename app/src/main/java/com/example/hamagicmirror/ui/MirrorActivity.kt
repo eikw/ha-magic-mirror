@@ -32,6 +32,7 @@ import android.widget.TextClock
 import android.widget.TextView
 import android.widget.VideoView
 import com.example.hamagicmirror.R
+import com.example.hamagicmirror.audio.ChimePlayer
 import com.example.hamagicmirror.config.MirrorPreferences
 import com.example.hamagicmirror.esphome.DeviceMetricsProvider
 import com.example.hamagicmirror.esphome.EspHomeNsdAdvertiser
@@ -377,6 +378,30 @@ class MirrorActivity :
 
     override fun getHaConnectionStatus(): String = haStatusSummary
 
+    override fun onPlayAudio(audioBytes: ByteArray) {
+        Thread({
+            try {
+                val file = java.io.File(cacheDir, "play_audio.wav")
+                file.writeBytes(audioBytes)
+                val mp = android.media.MediaPlayer()
+                mp.setDataSource(file.absolutePath)
+                mp.setOnCompletionListener { player ->
+                    player.release()
+                }
+                mp.setOnErrorListener { player, _, _ ->
+                    player.release()
+                    true
+                }
+                mp.prepare()
+                mp.start()
+            } catch (_: Exception) {
+            }
+        }, "mirror-audio-play").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     override fun onEntityStatesUpdated(states: List<HaEntityState>) {
         var calendarChanged = false
         for (state in states) {
@@ -598,6 +623,7 @@ class MirrorActivity :
     }
 
     private fun showImportantModal(text: String, icon: String) {
+        ChimePlayer.playImportantChime()
         val bg = GradientDrawable().apply {
             setColor(Color.parseColor("#141414"))
             setStroke(dp(1), Color.parseColor("#333333"))

@@ -41,6 +41,7 @@ class MirrorWebServer(
             clockVisible: Boolean,
             clockZone: MirrorZone
         )
+        fun onPlayAudio(audioBytes: ByteArray) {}
         fun getHaConnectionStatus(): String
     }
 
@@ -116,7 +117,7 @@ class MirrorWebServer(
                 }
             }
 
-            val body = if (contentLength > 0 && contentLength <= MAX_BODY_BYTES) {
+            val rawBodyBytes = if (contentLength > 0 && contentLength <= MAX_BODY_BYTES) {
                 val buf = ByteArray(contentLength)
                 var offset = 0
                 while (offset < contentLength) {
@@ -124,10 +125,11 @@ class MirrorWebServer(
                     if (r == -1) break
                     offset += r
                 }
-                String(buf, 0, offset, Charsets.UTF_8)
+                buf.copyOf(offset)
             } else {
-                ""
+                ByteArray(0)
             }
+            val body = String(rawBodyBytes, Charsets.UTF_8)
 
             when {
                 method == "GET" && path == "/" -> {
@@ -142,6 +144,10 @@ class MirrorWebServer(
                 }
                 method == "POST" && path == "/api/display" -> {
                     val result = applyDisplayJson(body)
+                    writeResponse(output, 200, "application/json; charset=utf-8", result)
+                }
+                method == "POST" && path == "/api/play-audio" -> {
+                    val result = playAudioBytes(rawBodyBytes)
                     writeResponse(output, 200, "application/json; charset=utf-8", result)
                 }
                 method == "GET" && path == "/api/ha-entities" -> {
@@ -262,6 +268,16 @@ class MirrorWebServer(
         }
     }
 
+    private fun playAudioBytes(bytes: ByteArray): String {
+        if (bytes.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Empty audio").toString()
+        }
+        mainHandler.post {
+            listener.onPlayAudio(bytes)
+        }
+        return JSONObject().put("ok", true).put("bytes", bytes.size).toString()
+    }
+
     private fun applyDisplayJson(rawBody: String): String {
         return try {
             val obj = JSONObject(rawBody)
@@ -377,7 +393,7 @@ class MirrorWebServer(
     companion object {
         private const val TAG = "MirrorWebServer"
         const val DEFAULT_PORT = 8080
-        private const val MAX_BODY_BYTES = 262_144
+        private const val MAX_BODY_BYTES = 2_097_152
 
         fun getLocalIpAddress(): String? {
             return try {
