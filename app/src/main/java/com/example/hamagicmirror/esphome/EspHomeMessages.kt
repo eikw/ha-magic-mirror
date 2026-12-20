@@ -28,14 +28,20 @@ object EspHomeMessages {
     const val MSG_SWITCH_COMMAND_REQUEST = 33
     const val MSG_LIST_ENTITIES_SERVICES_RESPONSE = 41
     const val MSG_EXECUTE_SERVICE_REQUEST = 42
+    const val MSG_LIST_ENTITIES_NUMBER_RESPONSE = 49
+    const val MSG_NUMBER_STATE_RESPONSE = 50
+    const val MSG_NUMBER_COMMAND_REQUEST = 51
     const val MSG_LIST_ENTITIES_SELECT_RESPONSE = 52
     const val MSG_SELECT_STATE_RESPONSE = 53
     const val MSG_SELECT_COMMAND_REQUEST = 54
+    const val MSG_LIST_ENTITIES_BUTTON_RESPONSE = 61
+    const val MSG_BUTTON_COMMAND_REQUEST = 62
 
     // Entity & Service keys
     const val KEY_DISPLAY_LIGHT = 1
     const val KEY_CLOCK_SWITCH = 2
     const val KEY_PIXEL_SHIFT_SWITCH = 3
+    const val KEY_SCREEN_POWER_SWITCH = 4
     const val KEY_SENSOR_APP_RAM = 10
     const val KEY_SENSOR_FREE_RAM = 11
     const val KEY_SENSOR_WIFI_RSSI = 12
@@ -43,7 +49,13 @@ object EspHomeMessages {
     const val KEY_CLOCK_POSITION_SELECT = 20
     const val KEY_FONT_SIZE_SELECT = 21
     const val KEY_MESSAGE_POSITION_SELECT = 22
+    const val KEY_LAYOUT_PROFILE_SELECT = 23
+    const val KEY_SOFT_POWER_ON_BUTTON = 30
+    const val KEY_SOFT_POWER_OFF_BUTTON = 31
+    const val KEY_RESTART_APP_BUTTON = 32
+    const val KEY_SPEAKER_VOLUME_NUMBER = 40
     const val KEY_SERVICE_SHOW_MESSAGE = 100
+    const val KEY_SERVICE_PLAY_AUDIO = 101
 
     // Sensor state classes (api.proto SensorStateClass)
     const val STATE_CLASS_MEASUREMENT = 1
@@ -54,6 +66,9 @@ object EspHomeMessages {
 
     // Service argument types (api.proto ServiceArgType)
     const val SERVICE_ARG_STRING = 3
+
+    // Number modes (api.proto NumberMode)
+    const val NUMBER_MODE_SLIDER = 2
 
     data class HelloRequest(
         val clientInfo: String = "",
@@ -84,6 +99,15 @@ object EspHomeMessages {
         val state: String = ""
     )
 
+    data class ButtonCommand(
+        val key: Int = 0
+    )
+
+    data class NumberCommand(
+        val key: Int = 0,
+        val state: Float = 0f
+    )
+
     fun decodeHelloRequest(data: ByteArray): HelloRequest {
         val reader = ProtoWire.Reader(data)
         var clientInfo = ""
@@ -107,7 +131,7 @@ object EspHomeMessages {
         val w = ProtoWire.Writer()
         w.writeVarintField(1, 1) // api_version_major
         w.writeVarintField(2, 10) // api_version_minor
-        w.writeStringField(3, "ha-magic-mirror 0.1.0")
+        w.writeStringField(3, "ha-magic-mirror 0.2.0")
         w.writeStringField(4, deviceName)
         return w.toByteArray()
     }
@@ -121,7 +145,8 @@ object EspHomeMessages {
     fun encodeDeviceInfoResponse(
         deviceName: String,
         macAddress: String,
-        model: String
+        model: String,
+        webserverPort: Int = 0
     ): ByteArray {
         val w = ProtoWire.Writer()
         w.writeBoolField(1, false) // uses_password
@@ -129,6 +154,9 @@ object EspHomeMessages {
         w.writeStringField(3, macAddress)
         w.writeStringField(4, "2025.2.0") // esphome_version compatibility
         w.writeStringField(6, model)
+        if (webserverPort > 0) {
+            w.writeVarintField(10, webserverPort) // webserver_port
+        }
         w.writeStringField(12, "Android")
         w.writeStringField(13, deviceName)
         return w.toByteArray()
@@ -138,11 +166,21 @@ object EspHomeMessages {
         val w = ProtoWire.Writer()
         w.writeStringField(1, "mirror_display")
         w.writeFixed32Field(2, KEY_DISPLAY_LIGHT)
-        w.writeStringField(3, "Mirror Display")
+        w.writeStringField(3, "Mirror Controls (UI)")
         w.writeStringField(4, "ha_mirror_display_light")
         w.writeBoolField(5, true) // legacy_supports_brightness
         w.writeStringField(11, "mdi:mirror")
         w.writeVarintField(12, COLOR_MODE_BRIGHTNESS)
+        return w.toByteArray()
+    }
+
+    fun encodeListEntitiesScreenPowerSwitch(): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, "screen_power")
+        w.writeFixed32Field(2, KEY_SCREEN_POWER_SWITCH)
+        w.writeStringField(3, "Screen Power")
+        w.writeStringField(4, "ha_mirror_screen_power")
+        w.writeStringField(5, "mdi:monitor")
         return w.toByteArray()
     }
 
@@ -210,11 +248,107 @@ object EspHomeMessages {
         return SelectCommand(key, state)
     }
 
+    fun encodeListEntitiesNumber(
+        objectId: String,
+        key: Int,
+        name: String,
+        uniqueId: String,
+        icon: String,
+        minValue: Float,
+        maxValue: Float,
+        step: Float,
+        unit: String = "",
+        mode: Int = NUMBER_MODE_SLIDER
+    ): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, objectId)
+        w.writeFixed32Field(2, key)
+        w.writeStringField(3, name)
+        w.writeStringField(4, uniqueId)
+        w.writeStringField(5, icon)
+        w.writeFloatField(6, minValue)
+        w.writeFloatField(7, maxValue)
+        w.writeFloatField(8, step)
+        if (unit.isNotEmpty()) {
+            w.writeStringField(11, unit)
+        }
+        w.writeVarintField(12, mode)
+        return w.toByteArray()
+    }
+
+    fun encodeNumberState(key: Int, state: Float): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeFixed32Field(1, key)
+        w.writeFloatField(2, state)
+        return w.toByteArray()
+    }
+
+    fun decodeNumberCommand(data: ByteArray): NumberCommand {
+        val reader = ProtoWire.Reader(data)
+        var key = 0
+        var state = 0f
+        while (reader.hasRemaining()) {
+            val tag = reader.readTag()
+            val field = tag ushr 3
+            val wire = tag and 0x07
+            when (field) {
+                1 -> key = reader.readFixed32()
+                2 -> state = reader.readFloat()
+                else -> reader.skipField(wire)
+            }
+        }
+        return NumberCommand(key, state)
+    }
+
+    fun encodeListEntitiesButton(
+        objectId: String,
+        key: Int,
+        name: String,
+        uniqueId: String,
+        icon: String
+    ): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, objectId)
+        w.writeFixed32Field(2, key)
+        w.writeStringField(3, name)
+        w.writeStringField(4, uniqueId)
+        w.writeStringField(5, icon)
+        return w.toByteArray()
+    }
+
+    fun decodeButtonCommand(data: ByteArray): ButtonCommand {
+        val reader = ProtoWire.Reader(data)
+        var key = 0
+        while (reader.hasRemaining()) {
+            val tag = reader.readTag()
+            val field = tag ushr 3
+            val wire = tag and 0x07
+            when (field) {
+                1 -> key = reader.readFixed32()
+                else -> reader.skipField(wire)
+            }
+        }
+        return ButtonCommand(key)
+    }
+
     fun encodeListEntitiesShowMessageService(): ByteArray {
         val w = ProtoWire.Writer()
         w.writeStringField(1, "show_message")
         w.writeFixed32Field(2, KEY_SERVICE_SHOW_MESSAGE)
         for (argName in listOf("text", "icon", "duration", "type")) {
+            val arg = ProtoWire.Writer()
+            arg.writeStringField(1, argName)
+            arg.writeVarintField(2, SERVICE_ARG_STRING)
+            w.writeMessageField(3, arg)
+        }
+        return w.toByteArray()
+    }
+
+    fun encodeListEntitiesPlayAudioService(): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, "play_audio")
+        w.writeFixed32Field(2, KEY_SERVICE_PLAY_AUDIO)
+        for (argName in listOf("url", "volume", "text", "duration")) {
             val arg = ProtoWire.Writer()
             arg.writeStringField(1, argName)
             arg.writeVarintField(2, SERVICE_ARG_STRING)

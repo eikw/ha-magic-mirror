@@ -37,6 +37,10 @@ class MirrorPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_DISPLAY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_DISPLAY_ENABLED, value).apply()
 
+    var screenPowerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_POWER_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_POWER_ENABLED, value).apply()
+
     var brightness: Float
         get() = prefs.getFloat(KEY_BRIGHTNESS, 1.0f).coerceIn(0.01f, 1.0f)
         set(value) = prefs.edit().putFloat(KEY_BRIGHTNESS, value.coerceIn(0.01f, 1.0f)).apply()
@@ -102,12 +106,31 @@ class MirrorPreferences(context: Context) {
         }
     }
 
-    fun getWidgets(): List<MirrorWidgetConfig> {
-        val raw = prefs.getString(KEY_WIDGETS, null) ?: return emptyList()
+    var activeProfile: String
+        get() = prefs.getString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE).orEmpty()
+            .ifBlank { DEFAULT_PROFILE }
+        set(value) {
+            val normalized = normalizeProfileName(value)
+            prefs.edit().putString(KEY_ACTIVE_PROFILE, normalized).apply()
+        }
+
+    fun getProfiles(): List<String> = DEFAULT_PROFILES
+
+    fun getWidgets(): List<MirrorWidgetConfig> = getWidgetsForProfile(activeProfile)
+
+    fun setWidgets(widgets: List<MirrorWidgetConfig>) = setWidgetsForProfile(activeProfile, widgets)
+
+    fun getWidgetsForProfile(profile: String): List<MirrorWidgetConfig> {
+        val normalized = normalizeProfileName(profile)
+        val profileKey = KEY_WIDGETS_PREFIX + normalized
+        val raw = prefs.getString(profileKey, null)
+            ?: (if (normalized == DEFAULT_PROFILE) prefs.getString(KEY_WIDGETS, null) else null)
+            ?: return emptyList()
         return parseWidgetsJson(raw)
     }
 
-    fun setWidgets(widgets: List<MirrorWidgetConfig>) {
+    fun setWidgetsForProfile(profile: String, widgets: List<MirrorWidgetConfig>) {
+        val normalized = normalizeProfileName(profile)
         val arr = JSONArray()
         for (w in widgets) {
             if (w.entityId.isBlank()) continue
@@ -117,9 +140,21 @@ class MirrorPreferences(context: Context) {
                 .put("iconOverride", w.iconOverride.trim())
                 .put("zone", w.zone.name)
                 .put("displayMode", w.displayMode.name)
+            if (w.options.isNotEmpty()) {
+                val optsObj = JSONObject()
+                for ((k, v) in w.options) {
+                    if (k.isNotBlank() && v.isNotEmpty()) optsObj.put(k.trim(), v)
+                }
+                obj.put("options", optsObj)
+            }
             arr.put(obj)
         }
-        prefs.edit().putString(KEY_WIDGETS, arr.toString()).apply()
+        val json = arr.toString()
+        val editor = prefs.edit().putString(KEY_WIDGETS_PREFIX + normalized, json)
+        if (normalized == DEFAULT_PROFILE) {
+            editor.putString(KEY_WIDGETS, json)
+        }
+        editor.apply()
     }
 
     fun isHaConfigured(): Boolean = haUrl.isNotBlank() && haToken.isNotBlank()
@@ -131,7 +166,10 @@ class MirrorPreferences(context: Context) {
         private const val KEY_HA_URL = "ha_url"
         private const val KEY_HA_TOKEN = "ha_token"
         private const val KEY_WIDGETS = "widgets"
+        private const val KEY_WIDGETS_PREFIX = "widgets_profile_"
+        private const val KEY_ACTIVE_PROFILE = "active_layout_profile"
         private const val KEY_DISPLAY_ENABLED = "display_enabled"
+        private const val KEY_SCREEN_POWER_ENABLED = "screen_power_enabled"
         private const val KEY_BRIGHTNESS = "brightness"
         private const val KEY_CLOCK_VISIBLE = "clock_visible"
         private const val KEY_CLOCK_ZONE = "clock_zone"
@@ -144,6 +182,14 @@ class MirrorPreferences(context: Context) {
 
         const val DEFAULT_DEVICE_NAME = "ha-magic-mirror"
         const val DEFAULT_ESPHOME_PORT = 6053
+        const val DEFAULT_PROFILE = "Alltag"
+        val DEFAULT_PROFILES = listOf("Alltag", "Morgen", "Nacht")
+
+        fun normalizeProfileName(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            return DEFAULT_PROFILES.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+                ?: DEFAULT_PROFILE
+        }
 
         fun parseWidgetsJson(raw: String): List<MirrorWidgetConfig> {
             return try {
@@ -153,13 +199,26 @@ class MirrorPreferences(context: Context) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val entityId = obj.optString("entityId", "").trim()
                     if (entityId.isEmpty()) continue
+                    val optsObj = obj.optJSONObject("options")
+                    val optsMap = LinkedHashMap<String, String>()
+                    if (optsObj != null) {
+                        val keys = optsObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            if (!optsObj.isNull(k)) {
+                                val v = optsObj.optString(k, "")
+                                if (v.isNotEmpty()) optsMap[k] = v
+                            }
+                        }
+                    }
                     list.add(
                         MirrorWidgetConfig(
                             entityId = entityId,
                             label = obj.optString("label", "").trim(),
                             iconOverride = obj.optString("iconOverride", "").trim(),
                             zone = MirrorZone.fromString(obj.optString("zone", "TOP_RIGHT")),
-                            displayMode = WidgetDisplayMode.fromString(obj.optString("displayMode", "AUTO"))
+                            displayMode = WidgetDisplayMode.fromString(obj.optString("displayMode", "AUTO")),
+                            options = optsMap
                         )
                     )
                 }

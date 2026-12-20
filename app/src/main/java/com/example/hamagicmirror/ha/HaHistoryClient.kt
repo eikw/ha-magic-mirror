@@ -68,6 +68,7 @@ class HaHistoryClient(
     private var httpBaseUrl: String = ""
     private var token: String = ""
     private var entityIds: List<String> = emptyList()
+    private var hoursByEntity: Map<String, Long> = emptyMap()
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -77,7 +78,12 @@ class HaHistoryClient(
         }
     }
 
-    fun start(rawUrl: String, accessToken: String, graphEntityIds: List<String>) {
+    fun start(
+        rawUrl: String,
+        accessToken: String,
+        graphEntityIds: List<String>,
+        graphHoursByEntity: Map<String, Long> = emptyMap()
+    ) {
         stop()
         if (rawUrl.isBlank() || accessToken.isBlank() || graphEntityIds.isEmpty()) return
         val wsUrl = HaMessageParser.normalizeWebSocketUrl(rawUrl)
@@ -87,6 +93,7 @@ class HaHistoryClient(
             .removeSuffix("/api/websocket")
         token = accessToken.trim()
         entityIds = graphEntityIds
+        hoursByEntity = graphHoursByEntity
         active.set(true)
         mainHandler.post(pollRunnable)
     }
@@ -100,12 +107,13 @@ class HaHistoryClient(
         val ids = entityIds
         if (ids.isEmpty()) return
         Thread({
-            val start = ZonedDateTime.now(ZoneOffset.UTC).minusHours(24)
-            val startIso = URLEncoder.encode(start.format(DateTimeFormatter.ISO_INSTANT), "UTF-8")
-
+            val hoursMap = hoursByEntity
             for (entityId in ids) {
                 if (!active.get()) return@Thread
                 try {
+                    val hours = (hoursMap[entityId] ?: 24L).coerceIn(1L, 168L)
+                    val start = ZonedDateTime.now(ZoneOffset.UTC).minusHours(hours)
+                    val startIso = URLEncoder.encode(start.format(DateTimeFormatter.ISO_INSTANT), "UTF-8")
                     val encodedId = URLEncoder.encode(entityId, "UTF-8")
                     val url = "$httpBaseUrl/api/history/period/$startIso" +
                         "?filter_entity_id=$encodedId&minimal_response&no_attributes"

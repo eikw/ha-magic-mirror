@@ -27,10 +27,14 @@ class EspHomeServer(
     initialDisplayEnabled: Boolean,
     initialBrightness: Float,
     initialClockVisible: Boolean,
+    initialScreenPowerEnabled: Boolean = true,
     initialPixelShiftEnabled: Boolean = true,
     initialClockPosition: String = "TOP_LEFT",
     initialFontScale: Float = 1.0f,
     initialMessagePosition: String = "TOP",
+    initialLayoutProfile: String = "Alltag",
+    initialSpeakerVolumePercent: Float = 50f,
+    private val webserverPort: Int = 0,
     private val metricsProvider: DeviceMetricsProvider? = null,
     private val listener: Listener
 ) {
@@ -44,17 +48,29 @@ class EspHomeServer(
 
     interface Listener {
         fun onDisplayStateChanged(enabled: Boolean, brightness: Float)
+        fun onScreenPowerChanged(enabled: Boolean) {}
+        fun onSoftPowerOn() {}
+        fun onSoftPowerOff() {}
+        fun onRestartApp() {}
         fun onClockVisibleChanged(visible: Boolean)
         fun onPixelShiftChanged(enabled: Boolean) {}
         fun onClockPositionChanged(zoneName: String) {}
         fun onFontScaleChanged(scale: Float) {}
         fun onMessagePositionChanged(position: String) {}
+        fun onLayoutProfileChanged(profile: String) {}
+        fun onSpeakerVolumeChanged(percent: Float) {}
         fun onShowMessage(
             text: String,
             icon: String,
             durationSeconds: Int? = null,
             type: String = "info"
         )
+        fun onPlayAudioUrl(
+            url: String,
+            volume: String,
+            text: String,
+            durationSeconds: Int?
+        ) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -65,6 +81,10 @@ class EspHomeServer(
 
     @Volatile
     var displayEnabled: Boolean = initialDisplayEnabled
+        private set
+
+    @Volatile
+    var screenPowerEnabled: Boolean = initialScreenPowerEnabled
         private set
 
     @Volatile
@@ -91,6 +111,14 @@ class EspHomeServer(
     var messagePosition: String = initialMessagePosition
         private set
 
+    @Volatile
+    var layoutProfile: String = initialLayoutProfile
+        private set
+
+    @Volatile
+    var speakerVolumePercent: Float = initialSpeakerVolumePercent.coerceIn(0f, 100f)
+        private set
+
     private val metricsRunnable = object : Runnable {
         override fun run() {
             if (!running.get()) return
@@ -104,6 +132,12 @@ class EspHomeServer(
             }
             mainHandler.postDelayed(this, METRICS_INTERVAL_MS)
         }
+    }
+
+    fun isHealthy(): Boolean {
+        val ss = serverSocket
+        val t = acceptThread
+        return running.get() && ss != null && !ss.isClosed && (t?.isAlive == true)
     }
 
     fun start() {
@@ -155,23 +189,31 @@ class EspHomeServer(
         newDisplayEnabled: Boolean,
         newBrightness: Float,
         newClockVisible: Boolean,
+        newScreenPowerEnabled: Boolean = screenPowerEnabled,
         newPixelShiftEnabled: Boolean = pixelShiftEnabled,
         newClockPosition: String = clockPosition,
         newFontScale: Float = optionToScale(fontSizeOption),
-        newMessagePosition: String = messagePosition
+        newMessagePosition: String = messagePosition,
+        newLayoutProfile: String = layoutProfile
     ) {
         displayEnabled = newDisplayEnabled
         brightness = newBrightness.coerceIn(0.01f, 1f)
         clockVisible = newClockVisible
+        screenPowerEnabled = newScreenPowerEnabled
         pixelShiftEnabled = newPixelShiftEnabled
         clockPosition = newClockPosition
         fontSizeOption = scaleToOption(newFontScale)
         messagePosition = newMessagePosition
+        layoutProfile = newLayoutProfile
         broadcastStates()
     }
 
     fun broadcastStates() {
         val lightPayload = EspHomeMessages.encodeLightState(displayEnabled, brightness)
+        val screenPowerPayload = EspHomeMessages.encodeSwitchState(
+            EspHomeMessages.KEY_SCREEN_POWER_SWITCH,
+            screenPowerEnabled
+        )
         val clockSwitchPayload = EspHomeMessages.encodeSwitchState(
             EspHomeMessages.KEY_CLOCK_SWITCH,
             clockVisible
@@ -192,14 +234,25 @@ class EspHomeServer(
             EspHomeMessages.KEY_MESSAGE_POSITION_SELECT,
             messagePosition
         )
+        val layoutProfilePayload = EspHomeMessages.encodeSelectState(
+            EspHomeMessages.KEY_LAYOUT_PROFILE_SELECT,
+            layoutProfile
+        )
+        val volumePayload = EspHomeMessages.encodeNumberState(
+            EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER,
+            speakerVolumePercent
+        )
         for (client in clients) {
             if (client.subscribedStates) {
                 client.send(EspHomeMessages.MSG_LIGHT_STATE_RESPONSE, lightPayload)
+                client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, screenPowerPayload)
                 client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, clockSwitchPayload)
                 client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, pixelShiftPayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, clockPosPayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, fontSizePayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, msgPosPayload)
+                client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, layoutProfilePayload)
+                client.send(EspHomeMessages.MSG_NUMBER_STATE_RESPONSE, volumePayload)
             }
         }
     }
@@ -295,7 +348,8 @@ class EspHomeServer(
                         EspHomeMessages.encodeDeviceInfoResponse(
                             deviceName = deviceName,
                             macAddress = macAddress,
-                            model = Build.MODEL ?: "Android"
+                            model = Build.MODEL ?: "Android",
+                            webserverPort = webserverPort
                         )
                     )
                 }
@@ -304,6 +358,54 @@ class EspHomeServer(
                     send(
                         EspHomeMessages.MSG_LIST_ENTITIES_LIGHT_RESPONSE,
                         EspHomeMessages.encodeListEntitiesDisplayLight()
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_SWITCH_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesScreenPowerSwitch()
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_BUTTON_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesButton(
+                            objectId = "soft_power_on",
+                            key = EspHomeMessages.KEY_SOFT_POWER_ON_BUTTON,
+                            name = "Soft Power On",
+                            uniqueId = "ha_mirror_soft_power_on",
+                            icon = "mdi:power-on"
+                        )
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_BUTTON_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesButton(
+                            objectId = "soft_power_off",
+                            key = EspHomeMessages.KEY_SOFT_POWER_OFF_BUTTON,
+                            name = "Soft Power Off",
+                            uniqueId = "ha_mirror_soft_power_off",
+                            icon = "mdi:power-off"
+                        )
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_BUTTON_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesButton(
+                            objectId = "restart_app",
+                            key = EspHomeMessages.KEY_RESTART_APP_BUTTON,
+                            name = "Restart App",
+                            uniqueId = "ha_mirror_restart_app",
+                            icon = "mdi:restart"
+                        )
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_NUMBER_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesNumber(
+                            objectId = "speaker_volume",
+                            key = EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER,
+                            name = "Speaker Volume",
+                            uniqueId = "ha_mirror_speaker_volume",
+                            icon = "mdi:volume-high",
+                            minValue = 0f,
+                            maxValue = 100f,
+                            step = 5f,
+                            unit = "%"
+                        )
                     )
                     send(
                         EspHomeMessages.MSG_LIST_ENTITIES_SWITCH_RESPONSE,
@@ -344,6 +446,17 @@ class EspHomeServer(
                             uniqueId = "ha_mirror_message_position",
                             icon = "mdi:message-text-outline",
                             options = listOf("TOP", "BOTTOM")
+                        )
+                    )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_SELECT_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesSelect(
+                            objectId = "layout_profile",
+                            key = EspHomeMessages.KEY_LAYOUT_PROFILE_SELECT,
+                            name = "Layout Profile",
+                            uniqueId = "ha_mirror_layout_profile",
+                            icon = "mdi:view-dashboard-outline",
+                            options = listOf("Alltag", "Morgen", "Nacht")
                         )
                     )
                     if (metricsProvider != null) {
@@ -404,6 +517,10 @@ class EspHomeServer(
                         EspHomeMessages.MSG_LIST_ENTITIES_SERVICES_RESPONSE,
                         EspHomeMessages.encodeListEntitiesShowMessageService()
                     )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_SERVICES_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesPlayAudioService()
+                    )
                     send(EspHomeMessages.MSG_LIST_ENTITIES_DONE_RESPONSE, ByteArray(0))
                 }
 
@@ -412,6 +529,13 @@ class EspHomeServer(
                     send(
                         EspHomeMessages.MSG_LIGHT_STATE_RESPONSE,
                         EspHomeMessages.encodeLightState(displayEnabled, brightness)
+                    )
+                    send(
+                        EspHomeMessages.MSG_SWITCH_STATE_RESPONSE,
+                        EspHomeMessages.encodeSwitchState(
+                            EspHomeMessages.KEY_SCREEN_POWER_SWITCH,
+                            screenPowerEnabled
+                        )
                     )
                     send(
                         EspHomeMessages.MSG_SWITCH_STATE_RESPONSE,
@@ -448,6 +572,20 @@ class EspHomeServer(
                             messagePosition
                         )
                     )
+                    send(
+                        EspHomeMessages.MSG_SELECT_STATE_RESPONSE,
+                        EspHomeMessages.encodeSelectState(
+                            EspHomeMessages.KEY_LAYOUT_PROFILE_SELECT,
+                            layoutProfile
+                        )
+                    )
+                    send(
+                        EspHomeMessages.MSG_NUMBER_STATE_RESPONSE,
+                        EspHomeMessages.encodeNumberState(
+                            EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER,
+                            speakerVolumePercent
+                        )
+                    )
                     broadcastSensors()
                 }
 
@@ -468,6 +606,13 @@ class EspHomeServer(
                 EspHomeMessages.MSG_SWITCH_COMMAND_REQUEST -> {
                     val cmd = EspHomeMessages.decodeSwitchCommand(frame.payload)
                     when (cmd.key) {
+                        EspHomeMessages.KEY_SCREEN_POWER_SWITCH -> {
+                            screenPowerEnabled = cmd.state
+                            mainHandler.post {
+                                listener.onScreenPowerChanged(cmd.state)
+                            }
+                            broadcastStates()
+                        }
                         EspHomeMessages.KEY_CLOCK_SWITCH -> {
                             clockVisible = cmd.state
                             mainHandler.post {
@@ -510,18 +655,69 @@ class EspHomeServer(
                             }
                             broadcastStates()
                         }
+                        EspHomeMessages.KEY_LAYOUT_PROFILE_SELECT -> {
+                            layoutProfile = cmd.state
+                            mainHandler.post {
+                                listener.onLayoutProfileChanged(cmd.state)
+                            }
+                            broadcastStates()
+                        }
+                    }
+                }
+
+                EspHomeMessages.MSG_NUMBER_COMMAND_REQUEST -> {
+                    val cmd = EspHomeMessages.decodeNumberCommand(frame.payload)
+                    if (cmd.key == EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER) {
+                        val clamped = cmd.state.coerceIn(0f, 100f)
+                        speakerVolumePercent = clamped
+                        mainHandler.post {
+                            listener.onSpeakerVolumeChanged(clamped)
+                        }
+                        broadcastStates()
+                    }
+                }
+
+                EspHomeMessages.MSG_BUTTON_COMMAND_REQUEST -> {
+                    val cmd = EspHomeMessages.decodeButtonCommand(frame.payload)
+                    when (cmd.key) {
+                        EspHomeMessages.KEY_SOFT_POWER_ON_BUTTON -> {
+                            mainHandler.post {
+                                listener.onSoftPowerOn()
+                            }
+                        }
+                        EspHomeMessages.KEY_SOFT_POWER_OFF_BUTTON -> {
+                            mainHandler.post {
+                                listener.onSoftPowerOff()
+                            }
+                        }
+                        EspHomeMessages.KEY_RESTART_APP_BUTTON -> {
+                            mainHandler.post {
+                                listener.onRestartApp()
+                            }
+                        }
                     }
                 }
 
                 EspHomeMessages.MSG_EXECUTE_SERVICE_REQUEST -> {
                     val cmd = EspHomeMessages.decodeExecuteServiceRequest(frame.payload)
-                    if (cmd.key == EspHomeMessages.KEY_SERVICE_SHOW_MESSAGE) {
-                        val text = cmd.stringArgs.getOrElse(0) { "" }
-                        val icon = cmd.stringArgs.getOrElse(1) { "" }
-                        val duration = cmd.stringArgs.getOrNull(2)?.trim()?.toIntOrNull()
-                        val type = cmd.stringArgs.getOrElse(3) { "info" }
-                        mainHandler.post {
-                            listener.onShowMessage(text, icon, duration, type)
+                    when (cmd.key) {
+                        EspHomeMessages.KEY_SERVICE_SHOW_MESSAGE -> {
+                            val text = cmd.stringArgs.getOrElse(0) { "" }
+                            val icon = cmd.stringArgs.getOrElse(1) { "" }
+                            val duration = cmd.stringArgs.getOrNull(2)?.trim()?.toIntOrNull()
+                            val type = cmd.stringArgs.getOrElse(3) { "info" }
+                            mainHandler.post {
+                                listener.onShowMessage(text, icon, duration, type)
+                            }
+                        }
+                        EspHomeMessages.KEY_SERVICE_PLAY_AUDIO -> {
+                            val url = cmd.stringArgs.getOrElse(0) { "" }
+                            val volume = cmd.stringArgs.getOrElse(1) { "" }
+                            val text = cmd.stringArgs.getOrElse(2) { "" }
+                            val duration = cmd.stringArgs.getOrNull(3)?.trim()?.toIntOrNull()
+                            mainHandler.post {
+                                listener.onPlayAudioUrl(url, volume, text, duration)
+                            }
                         }
                     }
                 }

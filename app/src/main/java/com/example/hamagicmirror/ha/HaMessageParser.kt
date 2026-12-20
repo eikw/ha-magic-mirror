@@ -14,7 +14,14 @@ data class HaEntityState(
     val temperature: Float? = null,
     val currentTemperature: Float? = null,
     val temperatureUnit: String = "°C",
-    val hvacAction: String = ""
+    val hvacAction: String = "",
+    val duration: String = "",
+    val remaining: String = "",
+    val finishesAt: String = "",
+    val timerEntries: List<TimerEntry> = emptyList(),
+    val humidity: Int? = null,
+    val windSpeed: Float? = null,
+    val windSpeedUnit: String = "km/h"
 ) {
     fun formattedValue(): String {
         return if (unit.isNotEmpty()) "$state $unit" else state
@@ -27,6 +34,7 @@ sealed class HaServerMessage {
     data class AuthInvalid(val message: String) : HaServerMessage()
     data class StatesSnapshot(val states: List<HaEntityState>) : HaServerMessage()
     data class TodoItemsResponse(val itemsByEntity: Map<String, List<TodoItem>>) : HaServerMessage()
+    data class TimerListResponse(val timersByEntity: Map<String, List<TimerEntry>>) : HaServerMessage()
     data class WeatherForecastResponse(val forecastsByEntity: Map<String, List<WeatherForecastDay>>) : HaServerMessage()
     data class CameraStreamResponse(val requestId: Int, val url: String) : HaServerMessage()
     data class StateChanged(val entityState: HaEntityState) : HaServerMessage()
@@ -75,7 +83,7 @@ object HaMessageParser {
                     for (i in 0 until arr.length()) {
                         val stateObj = arr.optJSONObject(i) ?: continue
                         val entityId = stateObj.optString("entity_id", "")
-                        if (entityId.isEmpty() || (filterEntityIds.isNotEmpty() && entityId !in filterEntityIds)) {
+                        if (entityId.isEmpty() || !matchesFilter(entityId, filterEntityIds)) {
                             continue
                         }
                         parseStateObject(stateObj)?.let { list.add(it) }
@@ -96,13 +104,17 @@ object HaMessageParser {
                 if (weatherMap.isNotEmpty()) {
                     return HaServerMessage.WeatherForecastResponse(weatherMap)
                 }
+                val timerListMap = TimerUtils.parseServiceResponse(responseObj)
+                if (timerListMap.isNotEmpty()) {
+                    return HaServerMessage.TimerListResponse(timerListMap)
+                }
                 HaServerMessage.Ignored
             }
             "event" -> {
                 val eventObj = obj.optJSONObject("event") ?: return HaServerMessage.Ignored
                 val dataObj = eventObj.optJSONObject("data") ?: return HaServerMessage.Ignored
                 val entityId = dataObj.optString("entity_id", "")
-                if (entityId.isEmpty() || (filterEntityIds.isNotEmpty() && entityId !in filterEntityIds)) {
+                if (entityId.isEmpty() || !matchesFilter(entityId, filterEntityIds)) {
                     return HaServerMessage.Ignored
                 }
                 val newStateObj = dataObj.optJSONObject("new_state") ?: return HaServerMessage.Ignored
@@ -134,6 +146,21 @@ object HaMessageParser {
         }
         val temperatureUnit = attrs?.optString("temperature_unit", "°C").orEmpty().ifBlank { "°C" }
         val hvacAction = attrs?.optString("hvac_action", "").orEmpty()
+        val duration = attrs?.let { if (it.isNull("duration")) "" else it.optString("duration", "") }.orEmpty()
+        val remaining = attrs?.let { if (it.isNull("remaining")) "" else it.optString("remaining", "") }.orEmpty()
+        val finishesAt = attrs?.let { if (it.isNull("finishes_at")) "" else it.optString("finishes_at", "") }.orEmpty()
+        val timerEntries = if (entityId.startsWith("timer_list.") || entityId.startsWith("sensor.")) {
+            TimerUtils.parseTimerListAttributes(entityId, attrs)
+        } else {
+            emptyList()
+        }
+        val humidity = attrs?.let {
+            if (it.has("humidity") && !it.isNull("humidity")) it.optInt("humidity") else null
+        }
+        val windSpeed = attrs?.let {
+            if (it.has("wind_speed") && !it.isNull("wind_speed")) it.optDouble("wind_speed").toFloat() else null
+        }
+        val windSpeedUnit = attrs?.optString("wind_speed_unit", "km/h").orEmpty().ifBlank { "km/h" }
         return HaEntityState(
             entityId = entityId,
             state = state,
@@ -146,7 +173,29 @@ object HaMessageParser {
             temperature = temperature,
             currentTemperature = currentTemperature,
             temperatureUnit = temperatureUnit,
-            hvacAction = hvacAction
+            hvacAction = hvacAction,
+            duration = duration,
+            remaining = remaining,
+            finishesAt = finishesAt,
+            timerEntries = timerEntries,
+            humidity = humidity,
+            windSpeed = windSpeed,
+            windSpeedUnit = windSpeedUnit
         )
+    }
+
+    private fun matchesFilter(entityId: String, filterEntityIds: Set<String>): Boolean {
+        if (filterEntityIds.isEmpty()) return true
+        if (entityId in filterEntityIds) return true
+        if ("*" in filterEntityIds && (entityId.startsWith("timer.") || entityId.startsWith("timer_list."))) {
+            return true
+        }
+        if (entityId.startsWith("timer.") && "timer.*" in filterEntityIds) {
+            return true
+        }
+        if (entityId.startsWith("timer_list.") && "timer_list.*" in filterEntityIds) {
+            return true
+        }
+        return false
     }
 }

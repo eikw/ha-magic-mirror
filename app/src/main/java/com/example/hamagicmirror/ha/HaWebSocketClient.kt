@@ -27,6 +27,7 @@ class HaWebSocketClient(
         fun onConnectionStateChanged(connected: Boolean, statusText: String?)
         fun onEntityStatesUpdated(states: List<HaEntityState>)
         fun onTodoItemsUpdated(itemsByEntity: Map<String, List<TodoItem>>) {}
+        fun onTimerListUpdated(timersByEntity: Map<String, List<TimerEntry>>) {}
         fun onWeatherForecastsUpdated(forecastsByEntity: Map<String, List<WeatherForecastDay>>) {}
         fun onCameraStreamReady(entityId: String, streamUrl: String) {}
     }
@@ -46,11 +47,19 @@ class HaWebSocketClient(
     private var token: String = ""
     private var entityIds: Set<String> = emptySet()
     private var backoffMs = INITIAL_BACKOFF_MS
+    @Volatile
+    private var lastActivityMs: Long = System.currentTimeMillis()
 
     private val reconnectRunnable = Runnable {
         if (active.get()) {
             openSocket()
         }
+    }
+
+    fun isHealthy(): Boolean {
+        if (!active.get()) return false
+        val age = System.currentTimeMillis() - lastActivityMs
+        return webSocket != null && age < STALE_TIMEOUT_MS
     }
 
     fun start(rawUrl: String, accessToken: String, subscribedEntities: Set<String>) {
@@ -61,6 +70,7 @@ class HaWebSocketClient(
         token = accessToken.trim()
         entityIds = subscribedEntities
         backoffMs = INITIAL_BACKOFF_MS
+        lastActivityMs = System.currentTimeMillis()
         active.set(true)
         openSocket()
     }
@@ -82,6 +92,21 @@ class HaWebSocketClient(
             .put("domain", domain)
             .put("service", "toggle")
             .put("target", JSONObject().put("entity_id", entityId))
+            .toString()
+        return ws.send(msg)
+    }
+
+    fun requestTimerList(entityId: String): Boolean {
+        val ws = webSocket ?: return false
+        val statuses = JSONArray().put("active").put("paused")
+        val msg = JSONObject()
+            .put("id", nextId.getAndIncrement())
+            .put("type", "call_service")
+            .put("domain", "timer_list")
+            .put("service", "get_timers")
+            .put("service_data", JSONObject().put("status", statuses))
+            .put("target", JSONObject().put("entity_id", entityId))
+            .put("return_response", true)
             .toString()
         return ws.send(msg)
     }
@@ -196,7 +221,12 @@ class HaWebSocketClient(
         }
         val request = Request.Builder().url(url).build()
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                lastActivityMs = System.currentTimeMillis()
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
+                lastActivityMs = System.currentTimeMillis()
                 when (val msg = HaMessageParser.parse(text, entityIds)) {
                     is HaServerMessage.AuthRequired -> {
                         val authJson = JSONObject()
@@ -239,6 +269,11 @@ class HaWebSocketClient(
                     is HaServerMessage.TodoItemsResponse -> {
                         mainHandler.post {
                             listener.onTodoItemsUpdated(msg.itemsByEntity)
+                        }
+                    }
+                    is HaServerMessage.TimerListResponse -> {
+                        mainHandler.post {
+                            listener.onTimerListUpdated(msg.timersByEntity)
                         }
                     }
                     is HaServerMessage.WeatherForecastResponse -> {
@@ -289,5 +324,6 @@ class HaWebSocketClient(
     companion object {
         private const val INITIAL_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 60_000L
+        private const val STALE_TIMEOUT_MS = 5 * 60 * 1000L
     }
 }

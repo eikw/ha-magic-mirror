@@ -41,10 +41,18 @@ class SensorGraphView @JvmOverloads constructor(
 
     private val path = Path()
     private var points: List<Float> = emptyList()
+    private var showMinMax: Boolean = true
 
     fun setPoints(newPoints: List<Float>) {
         points = newPoints
         invalidate()
+    }
+
+    fun setShowMinMax(show: Boolean) {
+        if (showMinMax != show) {
+            showMinMax = show
+            invalidate()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -70,8 +78,10 @@ class SensorGraphView @JvmOverloads constructor(
         }
         val span = (maxVal - minVal).let { if (it < 1e-4f) 1f else it }
 
-        canvas.drawText(formatVal(maxVal), 0f, padTop - dp(3f), labelPaint)
-        canvas.drawText(formatVal(minVal), 0f, h - dp(2f), labelPaint)
+        if (showMinMax) {
+            canvas.drawText(formatVal(maxVal), 0f, padTop - dp(3f), labelPaint)
+            canvas.drawText(formatVal(minVal), 0f, h - dp(2f), labelPaint)
+        }
 
         path.reset()
         val dx = w / (points.size - 1)

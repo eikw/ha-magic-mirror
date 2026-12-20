@@ -33,6 +33,8 @@ class HaCalendarClient(
     private var httpBaseUrl: String = ""
     private var token: String = ""
     private var calendarIds: List<String> = emptyList()
+    private var daysByEntity: Map<String, Long> = emptyMap()
+    private var maxEventsByEntity: Map<String, Int> = emptyMap()
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -42,7 +44,13 @@ class HaCalendarClient(
         }
     }
 
-    fun start(rawUrl: String, accessToken: String, calendarEntityIds: List<String>) {
+    fun start(
+        rawUrl: String,
+        accessToken: String,
+        calendarEntityIds: List<String>,
+        calendarDaysByEntity: Map<String, Long> = emptyMap(),
+        calendarMaxEventsByEntity: Map<String, Int> = emptyMap()
+    ) {
         stop()
         if (rawUrl.isBlank() || accessToken.isBlank() || calendarEntityIds.isEmpty()) return
         val wsUrl = HaMessageParser.normalizeWebSocketUrl(rawUrl)
@@ -52,6 +60,8 @@ class HaCalendarClient(
             .removeSuffix("/api/websocket")
         token = accessToken.trim()
         calendarIds = calendarEntityIds
+        daysByEntity = calendarDaysByEntity
+        maxEventsByEntity = calendarMaxEventsByEntity
         active.set(true)
         mainHandler.post(pollRunnable)
     }
@@ -73,11 +83,13 @@ class HaCalendarClient(
         Thread({
             val now = ZonedDateTime.now(ZoneOffset.UTC)
             val startIso = URLEncoder.encode(now.format(DateTimeFormatter.ISO_INSTANT), "UTF-8")
-            val endIso = URLEncoder.encode(now.plusDays(14).format(DateTimeFormatter.ISO_INSTANT), "UTF-8")
 
             for (entityId in ids) {
                 if (!active.get()) return@Thread
                 try {
+                    val days = (daysByEntity[entityId] ?: 14L).coerceIn(1L, 90L)
+                    val maxEv = (maxEventsByEntity[entityId] ?: 10).coerceIn(1, 30)
+                    val endIso = URLEncoder.encode(now.plusDays(days).format(DateTimeFormatter.ISO_INSTANT), "UTF-8")
                     val req = Request.Builder()
                         .url("$httpBaseUrl/api/calendars/$entityId?start=$startIso&end=$endIso")
                         .header("Authorization", "Bearer $token")
@@ -85,7 +97,7 @@ class HaCalendarClient(
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val body = resp.body?.string().orEmpty()
-                            val events = CalendarEventParser.parseEvents(body)
+                            val events = CalendarEventParser.parseEvents(body, maxEvents = maxEv)
                             mainHandler.post {
                                 if (active.get()) {
                                     listener.onCalendarEventsUpdated(entityId, events)

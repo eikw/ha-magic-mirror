@@ -28,23 +28,34 @@ enum class WidgetDisplayMode {
     CLIMATE,
     ACTION_TILE,
     CAMERA_POPUP,
-    LIGHT_TOGGLE;
+    LIGHT_TOGGLE,
+    TIMER,
+    TIMER_LIST,
+    SPACER;
 
     fun resolve(entityId: String): WidgetDisplayMode {
         if (this != AUTO) return this
+        val trimmed = entityId.trim()
         return when {
-            entityId.startsWith("calendar.") -> CALENDAR_LIST
-            entityId.startsWith("todo.") -> TODO_LIST
-            entityId.startsWith("media_player.") -> MEDIA_PLAYER
-            entityId.startsWith("weather.") -> WEATHER
-            entityId.startsWith("climate.") -> CLIMATE
-            entityId.startsWith("camera.") -> CAMERA_POPUP
-            entityId.startsWith("light.") -> LIGHT_TOGGLE
-            entityId.startsWith("switch.") ||
-                entityId.startsWith("scene.") ||
-                entityId.startsWith("script.") ||
-                entityId.startsWith("button.") ||
-                entityId.startsWith("input_boolean.") -> ACTION_TILE
+            trimmed.equals("spacer", ignoreCase = true) ||
+                trimmed.startsWith("spacer:", ignoreCase = true) -> SPACER
+            trimmed.startsWith("timer_list.") ||
+                trimmed.equals("timer.*", ignoreCase = true) ||
+                trimmed.equals("timer_list.*", ignoreCase = true) ||
+                (trimmed.contains(",") && (trimmed.contains("timer.") || trimmed.contains("timer_list."))) -> TIMER_LIST
+            trimmed.startsWith("timer.") -> TIMER
+            trimmed.startsWith("calendar.") -> CALENDAR_LIST
+            trimmed.startsWith("todo.") -> TODO_LIST
+            trimmed.startsWith("media_player.") -> MEDIA_PLAYER
+            trimmed.startsWith("weather.") -> WEATHER
+            trimmed.startsWith("climate.") -> CLIMATE
+            trimmed.startsWith("camera.") -> CAMERA_POPUP
+            trimmed.startsWith("light.") -> LIGHT_TOGGLE
+            trimmed.startsWith("switch.") ||
+                trimmed.startsWith("scene.") ||
+                trimmed.startsWith("script.") ||
+                trimmed.startsWith("button.") ||
+                trimmed.startsWith("input_boolean.") -> ACTION_TILE
             else -> VALUE
         }
     }
@@ -63,7 +74,8 @@ data class MirrorWidgetConfig(
     val label: String = "",
     val iconOverride: String = "",
     val zone: MirrorZone = MirrorZone.TOP_RIGHT,
-    val displayMode: WidgetDisplayMode = WidgetDisplayMode.AUTO
+    val displayMode: WidgetDisplayMode = WidgetDisplayMode.AUTO,
+    val options: Map<String, String> = emptyMap()
 )
 
 data class MirrorItemState(

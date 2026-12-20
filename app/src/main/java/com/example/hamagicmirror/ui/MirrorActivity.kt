@@ -1,7 +1,9 @@
 package com.example.hamagicmirror.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -32,6 +34,7 @@ import android.widget.TextClock
 import android.widget.TextView
 import android.widget.VideoView
 import com.example.hamagicmirror.R
+import com.example.hamagicmirror.audio.AnnouncementPlayer
 import com.example.hamagicmirror.audio.ChimePlayer
 import com.example.hamagicmirror.config.MirrorPreferences
 import com.example.hamagicmirror.esphome.DeviceMetricsProvider
@@ -44,9 +47,12 @@ import com.example.hamagicmirror.ha.HaEntityState
 import com.example.hamagicmirror.ha.HaHistoryClient
 import com.example.hamagicmirror.ha.HaMessageParser
 import com.example.hamagicmirror.ha.HaWebSocketClient
+import com.example.hamagicmirror.ha.TimerEntry
+import com.example.hamagicmirror.ha.TimerUtils
 import com.example.hamagicmirror.ha.TodoItem
 import com.example.hamagicmirror.ha.WeatherForecastDay
 import com.example.hamagicmirror.ha.WeatherParser
+import com.example.hamagicmirror.hardware.ScreenPowerController
 import com.example.hamagicmirror.icons.MdiIconMapper
 import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
@@ -91,6 +97,7 @@ class MirrorActivity :
     private var haClient: HaWebSocketClient? = null
     private var haCalendarClient: HaCalendarClient? = null
     private var haHistoryClient: HaHistoryClient? = null
+    private val announcementPlayer by lazy { AnnouncementPlayer(applicationContext) }
     private var espHomeServer: EspHomeServer? = null
     private var nsdAdvertiser: EspHomeNsdAdvertiser? = null
     private var webServer: MirrorWebServer? = null
@@ -101,13 +108,16 @@ class MirrorActivity :
     private val entityStates = HashMap<String, HaEntityState>()
     private val calendarEvents = HashMap<String, List<CalendarEvent>>()
     private val todoItems = HashMap<String, List<TodoItem>>()
+    private val timerListItems = HashMap<String, List<TimerEntry>>()
     private val weatherForecasts = HashMap<String, List<WeatherForecastDay>>()
     private val historySeries = HashMap<String, MutableList<Float>>()
     private val espHomeMessages = HashMap<MirrorZone, MirrorItemState>()
     private val activeNotifications = HashMap<Long, Pair<View, Runnable?>>()
+    private val activeTimerViews = ArrayList<Pair<TimerEntry, TextView>>()
     private var activeCameraStreamTarget: Pair<String, (String) -> Unit>? = null
     private var nextNotificationId = 1L
     private var isDisplayCurrentlyOn: Boolean? = null
+    private var pendingSoftPowerRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pixelShiftStep = 0
     private val pixelShiftOffsets = arrayOf(
@@ -120,6 +130,28 @@ class MirrorActivity :
             mainHandler.postDelayed(this, PIXEL_SHIFT_INTERVAL_MS)
         }
     }
+    private val timerTickRunnable = object : Runnable {
+        override fun run() {
+            if (!prefs.displayEnabled || !prefs.screenPowerEnabled || activeTimerViews.isEmpty()) {
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            var hasActive = false
+            for ((entry, view) in activeTimerViews) {
+                val rem = TimerUtils.computeRemainingSeconds(entry, nowMs)
+                if (entry.state.equals("active", ignoreCase = true) && rem != null) {
+                    hasActive = true
+                    view.text = TimerUtils.formatSeconds(rem)
+                    view.setTextColor(
+                        if (rem <= 10L) Color.parseColor("#FFB74D") else Color.WHITE
+                    )
+                }
+            }
+            if (hasActive) {
+                mainHandler.postDelayed(this, TIMER_TICK_INTERVAL_MS)
+            }
+        }
+    }
     private val todoPollRunnable = object : Runnable {
         override fun run() {
             if (haConnected) {
@@ -130,6 +162,12 @@ class MirrorActivity :
                     .forEach { haClient?.requestTodoItems(it) }
             }
             mainHandler.postDelayed(this, TODO_POLL_INTERVAL_MS)
+        }
+    }
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            runWatchdogCheck()
+            mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
     }
     private val coverCache = HashMap<String, Bitmap>()
@@ -189,6 +227,7 @@ class MirrorActivity :
         }
 
         applyDisplayState(prefs.displayEnabled, prefs.brightness)
+        applyScreenPowerState(prefs.screenPowerEnabled, prefs.brightness)
         applyClockVisibility(prefs.clockVisible)
         applyImmersiveMode()
     }
@@ -226,10 +265,14 @@ class MirrorActivity :
             initialDisplayEnabled = prefs.displayEnabled,
             initialBrightness = prefs.brightness,
             initialClockVisible = prefs.clockVisible,
+            initialScreenPowerEnabled = prefs.screenPowerEnabled,
             initialPixelShiftEnabled = prefs.pixelShiftEnabled,
             initialClockPosition = prefs.clockZone.name,
             initialFontScale = prefs.fontScale,
             initialMessagePosition = prefs.messagePosition,
+            initialLayoutProfile = prefs.activeProfile,
+            initialSpeakerVolumePercent = getSpeakerVolumePercent(),
+            webserverPort = MirrorWebServer.DEFAULT_PORT,
             metricsProvider = DeviceMetricsProvider(applicationContext),
             listener = this
         ).also { it.start() }
@@ -244,6 +287,8 @@ class MirrorActivity :
 
         applyNotificationBannerPosition()
         schedulePixelShift()
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         mainHandler.removeCallbacks(todoPollRunnable)
         if (prefs.isHaConfigured() &&
             widgets.any { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.TODO_LIST }
@@ -254,30 +299,40 @@ class MirrorActivity :
         if (prefs.isHaConfigured()) {
             demoPanel.visibility = View.GONE
             haStatusSummary = "Verbinde…"
-            val subscribed = widgets.map { it.entityId }.toSet()
+            val subscribed = widgets
+                .filter { it.displayMode.resolve(it.entityId) != WidgetDisplayMode.SPACER }
+                .flatMap { TimerUtils.expandEntityIds(it.entityId) }
+                .toSet()
             haClient = HaWebSocketClient(this).also {
                 it.start(prefs.haUrl, prefs.haToken, subscribed)
             }
-            val calendarIds = widgets
+            val calendarWidgets = widgets
                 .filter {
                     val m = it.displayMode.resolve(it.entityId)
                     m == WidgetDisplayMode.CALENDAR_LIST ||
                         (m == WidgetDisplayMode.COUNTDOWN && it.entityId.startsWith("calendar."))
                 }
-                .map { it.entityId }
-                .distinct()
+            val calendarIds = calendarWidgets.map { it.entityId }.distinct()
+            val calendarDays = calendarWidgets.associate { w ->
+                w.entityId to (w.options["daysAhead"]?.toLongOrNull() ?: 14L)
+            }
+            val calendarMax = calendarWidgets.associate { w ->
+                w.entityId to (w.options["maxEvents"]?.toIntOrNull() ?: 10)
+            }
             if (calendarIds.isNotEmpty()) {
                 haCalendarClient = HaCalendarClient(this).also {
-                    it.start(prefs.haUrl, prefs.haToken, calendarIds)
+                    it.start(prefs.haUrl, prefs.haToken, calendarIds, calendarDays, calendarMax)
                 }
             }
-            val graphIds = widgets
+            val graphWidgets = widgets
                 .filter { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.GRAPH }
-                .map { it.entityId }
-                .distinct()
+            val graphIds = graphWidgets.map { it.entityId }.distinct()
+            val graphHours = graphWidgets.associate { w ->
+                w.entityId to (w.options["graphHours"]?.toLongOrNull() ?: 24L)
+            }
             if (graphIds.isNotEmpty()) {
                 haHistoryClient = HaHistoryClient(this).also {
-                    it.start(prefs.haUrl, prefs.haToken, graphIds)
+                    it.start(prefs.haUrl, prefs.haToken, graphIds, graphHours)
                 }
             }
             updateStatusText(getString(R.string.ha_connecting))
@@ -297,6 +352,10 @@ class MirrorActivity :
     }
 
     private fun stopServices() {
+        cancelPendingSoftPower()
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.removeCallbacks(timerTickRunnable)
+        activeTimerViews.clear()
         mainHandler.removeCallbacks(pixelShiftRunnable)
         mainHandler.removeCallbacks(todoPollRunnable)
         for ((_, runnable) in activeNotifications.values) {
@@ -306,6 +365,7 @@ class MirrorActivity :
         notificationBannerContainer.removeAllViews()
         importantOverlayContainer.removeAllViews()
         importantOverlay.visibility = View.GONE
+        announcementPlayer.stop()
         webServer?.stop()
         webServer = null
         haHistoryClient?.stop()
@@ -335,6 +395,11 @@ class MirrorActivity :
                 .map { it.entityId }
                 .distinct()
                 .forEach { haClient?.requestWeatherForecast(it) }
+            widgets
+                .flatMap { TimerUtils.expandEntityIds(it.entityId) }
+                .filter { it.startsWith("timer_list.") && !it.equals("timer_list.*", ignoreCase = true) }
+                .distinct()
+                .forEach { haClient?.requestTimerList(it) }
         }
     }
 
@@ -343,6 +408,7 @@ class MirrorActivity :
         entityStates.clear()
         calendarEvents.clear()
         todoItems.clear()
+        timerListItems.clear()
         weatherForecasts.clear()
         historySeries.clear()
         startServices()
@@ -354,10 +420,14 @@ class MirrorActivity :
         clockVisible: Boolean,
         clockZone: MirrorZone
     ) {
+        cancelPendingSoftPower()
         applyDisplayState(displayEnabled, brightness)
+        applyScreenPowerState(prefs.screenPowerEnabled, brightness)
         applyClockVisibility(clockVisible)
         applyNotificationBannerPosition()
         schedulePixelShift()
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         mainHandler.removeCallbacks(todoPollRunnable)
         if (prefs.isHaConfigured() &&
             widgets.any { it.displayMode.resolve(it.entityId) == WidgetDisplayMode.TODO_LIST }
@@ -369,36 +439,43 @@ class MirrorActivity :
             newDisplayEnabled = displayEnabled,
             newBrightness = brightness,
             newClockVisible = clockVisible,
+            newScreenPowerEnabled = prefs.screenPowerEnabled,
             newPixelShiftEnabled = prefs.pixelShiftEnabled,
             newClockPosition = clockZone.name,
             newFontScale = prefs.fontScale,
-            newMessagePosition = prefs.messagePosition
+            newMessagePosition = prefs.messagePosition,
+            newLayoutProfile = prefs.activeProfile
         )
     }
 
     override fun getHaConnectionStatus(): String = haStatusSummary
 
     override fun onPlayAudio(audioBytes: ByteArray) {
-        Thread({
-            try {
-                val file = java.io.File(cacheDir, "play_audio.wav")
-                file.writeBytes(audioBytes)
-                val mp = android.media.MediaPlayer()
-                mp.setDataSource(file.absolutePath)
-                mp.setOnCompletionListener { player ->
-                    player.release()
-                }
-                mp.setOnErrorListener { player, _, _ ->
-                    player.release()
-                    true
-                }
-                mp.prepare()
-                mp.start()
-            } catch (_: Exception) {
-            }
-        }, "mirror-audio-play").apply {
-            isDaemon = true
-            start()
+        announcementPlayer.playBytes(audioBytes)
+    }
+
+    override fun onPlayAudioUrl(
+        url: String,
+        volume: String,
+        text: String,
+        durationSeconds: Int?
+    ) {
+        val parsedVol = AnnouncementPlayer.parseVolume(volume)
+        if (url.isNotBlank()) {
+            announcementPlayer.playUrl(
+                rawUrl = url,
+                haBaseUrl = prefs.haUrl,
+                haToken = prefs.haToken,
+                volume = parsedVol
+            )
+        }
+        if (text.isNotBlank()) {
+            showBannerNotification(
+                text = text,
+                icon = "mdi:bullhorn-outline",
+                durationSeconds = durationSeconds ?: 10,
+                isWarning = false
+            )
         }
     }
 
@@ -413,11 +490,21 @@ class MirrorActivity :
             if (state.entityId.startsWith("todo.")) {
                 haClient?.requestTodoItems(state.entityId)
             }
+            if (state.entityId.startsWith("timer_list.")) {
+                haClient?.requestTimerList(state.entityId)
+            }
             if (state.entityId.startsWith("weather.")) {
                 haClient?.requestWeatherForecast(state.entityId)
             }
             if (state.entityId.startsWith("camera.") && prev != null && prev.state != state.state) {
-                showCameraPopup(state.entityId, state.friendlyName.ifBlank { state.entityId })
+                val camWidget = widgets.firstOrNull {
+                    it.entityId == state.entityId &&
+                        it.displayMode.resolve(it.entityId) == WidgetDisplayMode.CAMERA_POPUP
+                }
+                if (camWidget?.options?.get("autoOpenOnChange") != "false") {
+                    val dur = camWidget?.options?.get("popupDuration")?.toIntOrNull() ?: 20
+                    showCameraPopup(state.entityId, state.friendlyName.ifBlank { state.entityId }, dur)
+                }
             }
             val numeric = state.state.toFloatOrNull()
             if (numeric != null && numeric.isFinite()) {
@@ -451,6 +538,13 @@ class MirrorActivity :
         renderAllZones()
     }
 
+    override fun onTimerListUpdated(timersByEntity: Map<String, List<TimerEntry>>) {
+        for ((entityId, timers) in timersByEntity) {
+            timerListItems[entityId] = timers
+        }
+        renderAllZones()
+    }
+
     override fun onWeatherForecastsUpdated(forecastsByEntity: Map<String, List<WeatherForecastDay>>) {
         for ((entityId, days) in forecastsByEntity) {
             weatherForecasts[entityId] = days
@@ -466,9 +560,151 @@ class MirrorActivity :
     }
 
     override fun onDisplayStateChanged(enabled: Boolean, brightness: Float) {
+        cancelPendingSoftPower()
         prefs.displayEnabled = enabled
         prefs.brightness = brightness
         applyDisplayState(enabled, brightness)
+        if (prefs.screenPowerEnabled) {
+            ScreenPowerController.setScreenPower(true, brightness)
+        }
+        schedulePixelShift()
+    }
+
+    override fun onScreenPowerChanged(enabled: Boolean) {
+        cancelPendingSoftPower()
+        prefs.screenPowerEnabled = enabled
+        applyScreenPowerState(enabled, prefs.brightness)
+        schedulePixelShift()
+    }
+
+    override fun onSoftPowerOn() {
+        cancelPendingSoftPower()
+        if (!prefs.screenPowerEnabled) {
+            contentContainer.animate().cancel()
+            contentContainer.alpha = 0f
+            contentContainer.visibility = View.INVISIBLE
+            isDisplayCurrentlyOn = false
+            prefs.displayEnabled = false
+            prefs.screenPowerEnabled = true
+            applyScreenPowerState(true, prefs.brightness)
+            broadcastCurrentDisplayStates()
+
+            val runnable = Runnable {
+                pendingSoftPowerRunnable = null
+                prefs.displayEnabled = true
+                applyDisplayState(true, prefs.brightness)
+                schedulePixelShift()
+                broadcastCurrentDisplayStates()
+            }
+            pendingSoftPowerRunnable = runnable
+            mainHandler.postDelayed(runnable, SOFT_POWER_ON_DELAY_MS)
+        } else {
+            prefs.displayEnabled = true
+            applyDisplayState(true, prefs.brightness)
+            schedulePixelShift()
+            broadcastCurrentDisplayStates()
+        }
+    }
+
+    override fun onSoftPowerOff() {
+        cancelPendingSoftPower()
+        val uiVisible = prefs.displayEnabled || contentContainer.visibility == View.VISIBLE
+        if (uiVisible) {
+            prefs.displayEnabled = false
+            applyDisplayState(false, prefs.brightness)
+            schedulePixelShift()
+            broadcastCurrentDisplayStates()
+
+            val runnable = Runnable {
+                pendingSoftPowerRunnable = null
+                prefs.screenPowerEnabled = false
+                applyScreenPowerState(false, prefs.brightness)
+                schedulePixelShift()
+                broadcastCurrentDisplayStates()
+            }
+            pendingSoftPowerRunnable = runnable
+            mainHandler.postDelayed(runnable, SOFT_POWER_OFF_DELAY_MS)
+        } else {
+            prefs.screenPowerEnabled = false
+            applyScreenPowerState(false, prefs.brightness)
+            schedulePixelShift()
+            broadcastCurrentDisplayStates()
+        }
+    }
+
+    override fun onRestartApp() {
+        android.util.Log.i("MirrorActivity", "Restarting app via ESPHome button")
+        val launchIntent = Intent(this, MirrorActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        startActivity(launchIntent)
+        mainHandler.postDelayed({
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, 300L)
+    }
+
+    private fun runWatchdogCheck() {
+        if (espHomeServer?.isHealthy() == false) {
+            android.util.Log.w("Watchdog", "EspHomeServer unhealthy — restarting")
+            val deviceName = prefs.deviceName
+            val port = prefs.esphomePort
+            val mac = prefs.getOrCreateMacAddress()
+            val encryptionKey = prefs.getOrCreateEncryptionKey()
+            nsdAdvertiser?.stop()
+            espHomeServer?.stop()
+            espHomeServer = EspHomeServer(
+                deviceName = deviceName,
+                macAddress = mac,
+                port = port,
+                encryptionKeyBase64 = encryptionKey,
+                initialDisplayEnabled = prefs.displayEnabled,
+                initialBrightness = prefs.brightness,
+                initialClockVisible = prefs.clockVisible,
+                initialScreenPowerEnabled = prefs.screenPowerEnabled,
+                initialPixelShiftEnabled = prefs.pixelShiftEnabled,
+                initialClockPosition = prefs.clockZone.name,
+                initialFontScale = prefs.fontScale,
+                initialMessagePosition = prefs.messagePosition,
+                initialLayoutProfile = prefs.activeProfile,
+                initialSpeakerVolumePercent = getSpeakerVolumePercent(),
+                webserverPort = MirrorWebServer.DEFAULT_PORT,
+                metricsProvider = DeviceMetricsProvider(applicationContext),
+                listener = this
+            ).also { it.start() }
+            nsdAdvertiser = EspHomeNsdAdvertiser(applicationContext).also {
+                it.start(deviceName, port, mac)
+            }
+        }
+        if (prefs.isHaConfigured() && haClient?.isHealthy() == false) {
+            android.util.Log.w("Watchdog", "HaWebSocketClient unhealthy — restarting")
+            val subscribed = widgets
+                .filter { it.displayMode.resolve(it.entityId) != WidgetDisplayMode.SPACER }
+                .flatMap { TimerUtils.expandEntityIds(it.entityId) }
+                .toSet()
+            haClient?.stop()
+            haClient = HaWebSocketClient(this).also {
+                it.start(prefs.haUrl, prefs.haToken, subscribed)
+            }
+        }
+    }
+
+    private fun cancelPendingSoftPower() {
+        pendingSoftPowerRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSoftPowerRunnable = null
+    }
+
+    private fun broadcastCurrentDisplayStates() {
+        espHomeServer?.updateAndBroadcast(
+            newDisplayEnabled = prefs.displayEnabled,
+            newBrightness = prefs.brightness,
+            newClockVisible = prefs.clockVisible,
+            newScreenPowerEnabled = prefs.screenPowerEnabled,
+            newPixelShiftEnabled = prefs.pixelShiftEnabled,
+            newClockPosition = prefs.clockZone.name,
+            newFontScale = prefs.fontScale,
+            newMessagePosition = prefs.messagePosition,
+            newLayoutProfile = prefs.activeProfile
+        )
     }
 
     override fun onClockVisibleChanged(visible: Boolean) {
@@ -494,6 +730,31 @@ class MirrorActivity :
     override fun onMessagePositionChanged(position: String) {
         prefs.messagePosition = position
         applyNotificationBannerPosition()
+    }
+
+    override fun onLayoutProfileChanged(profile: String) {
+        val normalized = MirrorPreferences.normalizeProfileName(profile)
+        if (prefs.activeProfile == normalized) return
+        prefs.activeProfile = normalized
+        onConfigUpdated()
+    }
+
+    override fun onSpeakerVolumeChanged(percent: Float) {
+        setSpeakerVolumePercent(percent)
+    }
+
+    private fun getSpeakerVolumePercent(): Float {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50f
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return Math.round(cur * 100f / max).toFloat()
+    }
+
+    private fun setSpeakerVolumePercent(percent: Float) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = Math.round(percent.coerceIn(0f, 100f) * max / 100f).coerceIn(0, max)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
     }
 
     override fun onShowMessage(
@@ -741,7 +1002,7 @@ class MirrorActivity :
 
     private fun schedulePixelShift() {
         mainHandler.removeCallbacks(pixelShiftRunnable)
-        if (prefs.pixelShiftEnabled && prefs.displayEnabled) {
+        if (prefs.pixelShiftEnabled && prefs.displayEnabled && prefs.screenPowerEnabled) {
             mainHandler.postDelayed(pixelShiftRunnable, PIXEL_SHIFT_INTERVAL_MS)
         } else {
             contentContainer.translationX = 0f
@@ -750,7 +1011,7 @@ class MirrorActivity :
     }
 
     private fun applyPixelShiftStep() {
-        if (!prefs.pixelShiftEnabled || !prefs.displayEnabled) {
+        if (!prefs.pixelShiftEnabled || !prefs.displayEnabled || !prefs.screenPowerEnabled) {
             contentContainer.translationX = 0f
             contentContainer.translationY = 0f
             return
@@ -761,15 +1022,24 @@ class MirrorActivity :
         contentContainer.translationY = dpFloat(dyDp)
     }
 
-    private fun applyDisplayState(enabled: Boolean, brightness: Float) {
+    private fun applyScreenPowerState(enabled: Boolean, brightness: Float) {
         val lp = window.attributes
-        lp.screenBrightness = if (enabled) brightness.coerceIn(0.01f, 1.0f) else 0.01f
-        window.attributes = lp
-
         if (enabled) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = brightness.coerceIn(0.01f, 1.0f)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = 0.01f
+        }
+        window.attributes = lp
+        ScreenPowerController.setScreenPower(enabled, brightness)
+    }
+
+    private fun applyDisplayState(enabled: Boolean, brightness: Float) {
+        if (prefs.screenPowerEnabled) {
+            val lp = window.attributes
+            lp.screenBrightness = brightness.coerceIn(0.01f, 1.0f)
+            window.attributes = lp
         }
 
         val previous = isDisplayCurrentlyOn
@@ -842,6 +1112,8 @@ class MirrorActivity :
     }
 
     private fun renderAllZones() {
+        mainHandler.removeCallbacks(timerTickRunnable)
+        activeTimerViews.clear()
         val grouped = HashMap<MirrorZone, MutableList<View>>()
         val zoneGravity = mapOf(
             MirrorZone.TOP_LEFT to Gravity.START,
@@ -867,6 +1139,9 @@ class MirrorActivity :
                     WidgetDisplayMode.CALENDAR_LIST -> zoneList.add(createCalendarListView(widget, g))
                     WidgetDisplayMode.COUNTDOWN -> zoneList.add(createCountdownView(widget, g))
                     WidgetDisplayMode.TODO_LIST -> zoneList.add(createTodoListView(widget, g))
+                    WidgetDisplayMode.TIMER -> zoneList.add(createTimerView(widget, g))
+                    WidgetDisplayMode.TIMER_LIST -> zoneList.add(createTimerListView(widget, g))
+                    WidgetDisplayMode.SPACER -> zoneList.add(createSpacerView(widget))
                     WidgetDisplayMode.MEDIA_PLAYER -> zoneList.add(createMediaPlayerView(widget, g))
                     WidgetDisplayMode.WEATHER -> zoneList.add(createWeatherView(widget, g))
                     WidgetDisplayMode.CLIMATE -> zoneList.add(createClimateView(widget, g))
@@ -875,11 +1150,7 @@ class MirrorActivity :
                     WidgetDisplayMode.LIGHT_TOGGLE -> zoneList.add(createLightRow(widget, g))
                     WidgetDisplayMode.GRAPH -> zoneList.add(createGraphWidgetView(widget, g))
                     WidgetDisplayMode.VALUE, WidgetDisplayMode.AUTO -> {
-                        val state = entityStates[widget.entityId]
-                        val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty() }
-                        val valueText = state?.formattedValue() ?: "—"
-                        val text = if (widget.label.isNotEmpty()) "${widget.label} $valueText" else valueText
-                        zoneList.add(createItemRow(MirrorItemState(text = text, icon = icon), g))
+                        zoneList.add(createValueWidgetView(widget, g))
                     }
                 }
             }
@@ -913,12 +1184,179 @@ class MirrorActivity :
                 container.addView(v)
             }
         }
+        scheduleTimerTickIfNeeded()
     }
 
-    private fun createCalendarListView(widget: MirrorWidgetConfig, gravity: Int): View {
+    private fun scheduleTimerTickIfNeeded() {
+        mainHandler.removeCallbacks(timerTickRunnable)
+        if (!prefs.displayEnabled || !prefs.screenPowerEnabled || activeTimerViews.isEmpty()) return
+        val hasActive = activeTimerViews.any { (entry, _) ->
+            entry.state.equals("active", ignoreCase = true)
+        }
+        if (hasActive) {
+            mainHandler.postDelayed(timerTickRunnable, TIMER_TICK_INTERVAL_MS)
+        }
+    }
+
+    private fun createValueWidgetView(widget: MirrorWidgetConfig, gravity: Int): View {
+        val state = entityStates[widget.entityId]
+        val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty() }
+        val rawState = state?.state?.trim().orEmpty()
+
+        // 6. Value mapping (e.g. "on=An, off=Aus, home=Zuhause")
+        val valueMapRaw = widget.options["valueMap"].orEmpty().trim()
+        val mappedState = if (rawState.isNotEmpty() && valueMapRaw.isNotEmpty()) {
+            val mappings = valueMapRaw.split(",")
+                .mapNotNull { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) null
+                    else pair.substring(0, idx).trim().lowercase() to pair.substring(idx + 1).trim()
+                }
+                .toMap()
+            mappings[rawState.lowercase()]
+        } else null
+
+        // 2. Decimals rounding
+        val decimalsOpt = widget.options["decimals"].orEmpty().trim().lowercase()
+        val numVal = if (mappedState == null) rawState.replace(',', '.').toDoubleOrNull() else null
+        val displayState = when {
+            rawState.isEmpty() -> "—"
+            mappedState != null -> mappedState
+            numVal != null && decimalsOpt in setOf("0", "1", "2") -> {
+                val places = decimalsOpt.toInt()
+                String.format(java.util.Locale.GERMANY, "%.${places}f", numVal)
+            }
+            else -> rawState
+        }
+
+        // 3. Unit override / hide
+        val unitOverride = widget.options["unitOverride"].orEmpty().trim()
+        val effectiveUnit = when {
+            rawState.isEmpty() || mappedState != null -> ""
+            unitOverride.equals("none", ignoreCase = true) || unitOverride == "-" -> ""
+            unitOverride.isNotEmpty() -> unitOverride
+            else -> state?.unit.orEmpty()
+        }
+        val valueText = if (effectiveUnit.isNotEmpty()) "$displayState $effectiveUnit" else displayState
+
+        // 1. Display format (INLINE / VALUE_ONLY / STACKED)
+        val format = widget.options["valueFormat"].orEmpty().trim().uppercase()
+        if (format == "STACKED" && widget.label.isNotEmpty()) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setPadding(0, dp(3), 0, dp(5))
+            }
+            val labelView = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = widget.label
+                this.gravity = gravity
+                setTextColor(Color.parseColor("#999999"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(14f))
+            }
+            col.addView(labelView)
+            col.addView(createItemRow(MirrorItemState(text = valueText, icon = icon), gravity))
+            return col
+        }
+
+        val text = if (format == "VALUE_ONLY" || widget.label.isEmpty()) {
+            valueText
+        } else {
+            "${widget.label} $valueText"
+        }
+        return createItemRow(MirrorItemState(text = text, icon = icon), gravity)
+    }
+
+    private fun createSpacerView(widget: MirrorWidgetConfig): View {
+        val fromOpt = widget.options["spacerHeight"]?.toIntOrNull()
+        val fromLabel = widget.label.trim().lowercase().removeSuffix("dp").removeSuffix("px").trim().toIntOrNull()
+        val fromEntity = widget.entityId.substringAfter(':', "").trim().toIntOrNull()
+        val heightDp = (fromOpt ?: fromLabel ?: fromEntity ?: 24).coerceIn(1, 400)
+        val showDivider = widget.options["showDivider"] == "true"
+
+        if (!showDivider) {
+            return View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(heightDp)
+                )
+                visibility = View.INVISIBLE
+            }
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                dp(180),
+                dp(heightDp)
+            )
+        }
+        val line = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1)
+            )
+            setBackgroundColor(Color.parseColor("#262626"))
+        }
+        container.addView(line)
+        return container
+    }
+
+    private fun createTimerView(widget: MirrorWidgetConfig, gravity: Int): View {
+        val state = entityStates[widget.entityId]
+        val hideWhenIdle = widget.options["hideWhenIdle"] == "true"
+        val hideLabel = widget.options["hideLabel"] == "true"
+        val entry = if (state != null) {
+            TimerUtils.extractTimerEntries(state).firstOrNull()?.let {
+                if (widget.label.isNotBlank()) it.copy(label = widget.label) else it
+            } ?: TimerEntry(
+                id = widget.entityId,
+                label = widget.label.ifBlank { state.friendlyName.ifBlank { widget.entityId.substringAfter('.') } },
+                state = state.state.lowercase(),
+                duration = state.duration,
+                remaining = state.remaining,
+                finishesAt = state.finishesAt,
+                finishesAtMs = TimerUtils.parseIsoTimestampMillis(state.finishesAt),
+                icon = state.icon
+            )
+        } else {
+            TimerEntry(
+                id = widget.entityId,
+                label = widget.label.ifBlank { widget.entityId.substringAfter('.') },
+                state = "idle"
+            )
+        }
+        val st = entry.state.lowercase()
+        if (hideWhenIdle && st != "active" && st != "paused") {
+            return View(this).apply { visibility = View.GONE }
+        }
+        val iconName = widget.iconOverride.ifBlank {
+            when (st) {
+                "active" -> "mdi:timer-outline"
+                "paused" -> "mdi:timer-pause-outline"
+                else -> "mdi:timer-off-outline"
+            }
+        }
+        return buildTimerRow(
+            entry = if (hideLabel) entry.copy(label = "") else entry,
+            iconName = iconName,
+            gravity = gravity
+        )
+    }
+
+    private fun createTimerListView(widget: MirrorWidgetConfig, gravity: Int): View {
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(4), 0, dp(8))
         }
 
@@ -926,6 +1364,11 @@ class MirrorActivity :
             val header = TextView(this).apply {
                 typeface = lightTextTypeface
                 text = widget.label
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setTextColor(Color.parseColor("#AAAAAA"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
                 setPadding(0, 0, 0, dp(4))
@@ -933,11 +1376,228 @@ class MirrorActivity :
             block.addView(header)
         }
 
+        val ids = TimerUtils.expandEntityIds(widget.entityId)
+        val matchedStates = LinkedHashMap<String, HaEntityState>()
+        for (token in ids) {
+            when {
+                token == "*" -> {
+                    entityStates.values
+                        .filter { it.entityId.startsWith("timer.") || it.entityId.startsWith("timer_list.") }
+                        .forEach { matchedStates[it.entityId] = it }
+                }
+                token.equals("timer.*", ignoreCase = true) -> {
+                    entityStates.values
+                        .filter { it.entityId.startsWith("timer.") }
+                        .forEach { matchedStates[it.entityId] = it }
+                }
+                token.equals("timer_list.*", ignoreCase = true) -> {
+                    entityStates.values
+                        .filter { it.entityId.startsWith("timer_list.") }
+                        .forEach { matchedStates[it.entityId] = it }
+                }
+                else -> {
+                    entityStates[token]?.let { matchedStates[it.entityId] = it }
+                }
+            }
+        }
+
+        val hideEmpty = widget.options["hideEmpty"] == "true"
+        val maxItems = widget.options["maxItems"]?.toIntOrNull()?.coerceIn(1, 100) ?: 99
+        val showPaused = widget.options["showPaused"] != "false"
+        val sortByName = widget.options["sortBy"].equals("NAME", ignoreCase = true)
+
+        val nowMs = System.currentTimeMillis()
+        val filteredTimers = matchedStates.values
+            .flatMap { state ->
+                val fallbackLabel = state.friendlyName.ifBlank { state.entityId.substringAfter('.') }
+                val rawEntries = timerListItems[state.entityId]
+                    ?: TimerUtils.extractTimerEntries(state)
+                rawEntries.map { entry ->
+                    if (entry.label.isBlank()) entry.copy(label = fallbackLabel) else entry
+                }
+            }
+            .filter {
+                val s = it.state.lowercase()
+                s == "active" || (showPaused && s == "paused")
+            }
+
+        val comparator = if (sortByName) {
+            compareBy<TimerEntry> { it.label.lowercase() }
+                .thenBy { TimerUtils.computeRemainingSeconds(it, nowMs) ?: Long.MAX_VALUE }
+        } else {
+            compareBy<TimerEntry> { if (it.state.equals("active", ignoreCase = true)) 0 else 1 }
+                .thenBy { TimerUtils.computeRemainingSeconds(it, nowMs) ?: Long.MAX_VALUE }
+        }
+        val visibleTimers = filteredTimers.sortedWith(comparator).take(maxItems)
+
+        if (visibleTimers.isEmpty()) {
+            if (hideEmpty) {
+                block.visibility = View.GONE
+                return block
+            }
+            val emptyView = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = "Keine aktiven Timer"
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setTextColor(Color.parseColor("#666666"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(17f))
+            }
+            block.addView(emptyView)
+            return block
+        }
+
+        for (entry in visibleTimers) {
+            val iconName = widget.iconOverride.ifBlank {
+                entry.icon.ifBlank {
+                    if (entry.state.equals("paused", ignoreCase = true)) "mdi:timer-pause-outline" else "mdi:timer-outline"
+                }
+            }
+            block.addView(
+                buildTimerRow(
+                    entry = entry,
+                    iconName = iconName,
+                    gravity = gravity
+                )
+            )
+        }
+
+        return block
+    }
+
+    private fun buildTimerRow(
+        entry: TimerEntry,
+        iconName: String,
+        gravity: Int
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            this.gravity = gravity or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, dp(3), 0, dp(3))
+        }
+
+        val status = entry.state.lowercase()
+        val isActive = status == "active"
+        val isPaused = status == "paused"
+        val remainingSeconds = TimerUtils.computeRemainingSeconds(entry)
+        val timeText = when {
+            remainingSeconds != null -> TimerUtils.formatSeconds(remainingSeconds)
+            entry.duration.isNotBlank() -> {
+                TimerUtils.parseDurationSeconds(entry.duration)?.let { TimerUtils.formatSeconds(it) } ?: "—"
+            }
+            else -> "Aus"
+        }
+        val textColor = when {
+            isActive && (remainingSeconds ?: Long.MAX_VALUE) <= 10L -> Color.parseColor("#FFB74D")
+            isActive -> Color.WHITE
+            isPaused -> Color.parseColor("#BBBBBB")
+            else -> Color.parseColor("#666666")
+        }
+
+        val glyph = iconMapper?.resolve(iconName).orEmpty()
+        if (glyph.isNotEmpty() && mdiTypeface != null) {
+            val iconView = TextView(this).apply {
+                typeface = mdiTypeface
+                text = glyph
+                setTextColor(textColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(20f))
+                setPadding(0, 0, dp(8), 0)
+            }
+            row.addView(iconView)
+        }
+
+        if (entry.label.isNotEmpty()) {
+            val labelView = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = entry.label
+                setTextColor(if (isActive) Color.parseColor("#CCCCCC") else Color.parseColor("#888888"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
+                setPadding(0, 0, dp(10), 0)
+            }
+            row.addView(labelView)
+        }
+
+        val valueView = TextView(this).apply {
+            typeface = lightTextTypeface
+            text = timeText
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(21f))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                fontFeatureSettings = "tnum"
+            }
+        }
+        row.addView(valueView)
+
+        if (isActive) {
+            activeTimerViews.add(entry to valueView)
+        }
+        return row
+    }
+
+    private fun createCalendarListView(widget: MirrorWidgetConfig, gravity: Int): View {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        if (widget.label.isNotEmpty()) {
+            val header = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = widget.label
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setTextColor(Color.parseColor("#AAAAAA"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
+                setPadding(0, 0, 0, dp(4))
+            }
+            block.addView(header)
+        }
+
+        val maxEvents = widget.options["maxEvents"]?.toIntOrNull()?.coerceIn(1, 30) ?: 6
+        val showEndTime = widget.options["showEndTime"] == "true"
+        val showLocation = widget.options["showLocation"] != "false"
+        val hideEmpty = widget.options["hideEmpty"] == "true"
+        val daysAhead = widget.options["daysAhead"]?.toLongOrNull()
+        val today = java.time.LocalDate.now()
+
         val events = calendarEvents[widget.entityId].orEmpty()
+            .filter { ev ->
+                if (daysAhead == null || ev.startDate == null) true
+                else {
+                    val diff = java.time.temporal.ChronoUnit.DAYS.between(today, ev.startDate)
+                    diff < daysAhead
+                }
+            }
+            .take(maxEvents)
+
         if (events.isEmpty()) {
+            if (hideEmpty) {
+                block.visibility = View.GONE
+                return block
+            }
             val emptyView = TextView(this).apply {
                 typeface = lightTextTypeface
                 text = "Keine anstehenden Termine"
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setTextColor(Color.parseColor("#666666"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(17f))
             }
@@ -952,6 +1612,10 @@ class MirrorActivity :
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 this.gravity = gravity or Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setPadding(0, dp(3), 0, dp(3))
             }
 
@@ -966,9 +1630,14 @@ class MirrorActivity :
                 row.addView(iconView)
             }
 
+            val timeText = if (showEndTime && !event.isAllDay && event.endTimeDisplay.isNotEmpty()) {
+                "${event.startDisplay}–${event.endTimeDisplay}"
+            } else {
+                event.startDisplay
+            }
             val timeView = TextView(this).apply {
                 typeface = lightTextTypeface
-                text = event.startDisplay
+                text = timeText
                 setTextColor(Color.parseColor("#AAAAAA"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
                 setPadding(0, 0, dp(10), 0)
@@ -977,7 +1646,11 @@ class MirrorActivity :
 
             val titleView = TextView(this).apply {
                 typeface = lightTextTypeface
-                text = if (event.location.isNotEmpty()) "${event.summary} (${event.location})" else event.summary
+                text = if (showLocation && event.location.isNotEmpty()) {
+                    "${event.summary} (${event.location})"
+                } else {
+                    event.summary
+                }
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
             }
@@ -997,85 +1670,209 @@ class MirrorActivity :
         val tempStr = state?.temperature?.let {
             if (it == it.toInt().toFloat()) "${it.toInt()} $unit" else String.format(java.util.Locale.GERMAN, "%.1f %s", it, unit)
         } ?: "—"
-        val headerText = if (widget.label.isNotEmpty()) "${widget.label} $tempStr" else tempStr
+
+        val showCondition = widget.options["showCondition"] == "true"
+        val showDetails = widget.options["showDetails"] == "true"
+        val maxDays = widget.options["weatherDays"]?.toIntOrNull()?.coerceIn(0, 7) ?: 5
+        val isHorizontal = widget.options["forecastLayout"].equals("HORIZONTAL", ignoreCase = true)
+
+        val condSuffix = if (showCondition && condition.isNotBlank()) " · ${translateWeatherCondition(condition)}" else ""
+        val headerText = if (widget.label.isNotEmpty()) "${widget.label} $tempStr$condSuffix" else "$tempStr$condSuffix"
 
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(4), 0, dp(8))
         }
         block.addView(createItemRow(MirrorItemState(text = headerText, icon = icon), gravity))
 
-        val days = weatherForecasts[widget.entityId].orEmpty()
-        for (day in days) {
+        if (showDetails && state != null) {
+            val detailParts = ArrayList<String>(2)
+            state.windSpeed?.let { w ->
+                val ws = if (w == w.toInt().toFloat()) "${w.toInt()}" else String.format(java.util.Locale.GERMAN, "%.1f", w)
+                detailParts.add("Wind $ws ${state.windSpeedUnit}")
+            }
+            state.humidity?.let { h ->
+                detailParts.add("Luftf. $h %")
+            }
+            if (detailParts.isNotEmpty()) {
+                val detailView = TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = detailParts.joinToString("  ·  ")
+                    this.gravity = gravity
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setTextColor(Color.parseColor("#999999"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(14f))
+                    setPadding(0, 0, 0, dp(4))
+                }
+                block.addView(detailView)
+            }
+        }
+
+        val days = weatherForecasts[widget.entityId].orEmpty().take(maxDays)
+        if (isHorizontal && days.isNotEmpty()) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 this.gravity = gravity or Gravity.CENTER_VERTICAL
-                setPadding(0, dp(2), 0, dp(2))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setPadding(0, dp(4), 0, dp(2))
             }
-            val dayView = TextView(this).apply {
-                typeface = lightTextTypeface
-                text = day.dayLabel
-                setTextColor(Color.parseColor("#AAAAAA"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
-                setPadding(0, 0, dp(10), 0)
-            }
-            row.addView(dayView)
-
-            val dayGlyph = iconMapper?.resolve(WeatherParser.mapConditionToMdi(day.condition)).orEmpty()
-            if (dayGlyph.isNotEmpty() && mdiTypeface != null) {
-                val iconView = TextView(this).apply {
-                    typeface = mdiTypeface
-                    text = dayGlyph
+            for (day in days) {
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    this.gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(6), 0, dp(6), 0)
+                }
+                col.addView(TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = day.dayLabel
+                    setTextColor(Color.parseColor("#AAAAAA"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(13f))
+                })
+                val dayGlyph = iconMapper?.resolve(WeatherParser.mapConditionToMdi(day.condition)).orEmpty()
+                if (dayGlyph.isNotEmpty() && mdiTypeface != null) {
+                    col.addView(TextView(this).apply {
+                        typeface = mdiTypeface
+                        text = dayGlyph
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
+                        setPadding(0, dp(2), 0, dp(2))
+                    })
+                }
+                val hi = day.tempHigh?.toInt()?.let { "$it°" } ?: "—"
+                val lo = day.tempLow?.toInt()?.let { "$it°" } ?: "—"
+                col.addView(TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = "$hi/$lo"
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(13f))
+                })
+                row.addView(col)
+            }
+            block.addView(row)
+        } else {
+            for (day in days) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    this.gravity = gravity or Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setPadding(0, dp(2), 0, dp(2))
+                }
+                val dayView = TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = day.dayLabel
+                    setTextColor(Color.parseColor("#AAAAAA"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
                     setPadding(0, 0, dp(10), 0)
                 }
-                row.addView(iconView)
-            }
+                row.addView(dayView)
 
-            val hi = day.tempHigh?.toInt()?.let { "$it°" } ?: "—"
-            val lo = day.tempLow?.toInt()?.let { "$it°" } ?: "—"
-            val tempView = TextView(this).apply {
-                typeface = lightTextTypeface
-                text = "$hi / $lo"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
+                val dayGlyph = iconMapper?.resolve(WeatherParser.mapConditionToMdi(day.condition)).orEmpty()
+                if (dayGlyph.isNotEmpty() && mdiTypeface != null) {
+                    val iconView = TextView(this).apply {
+                        typeface = mdiTypeface
+                        text = dayGlyph
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(18f))
+                        setPadding(0, 0, dp(10), 0)
+                    }
+                    row.addView(iconView)
+                }
+
+                val hi = day.tempHigh?.toInt()?.let { "$it°" } ?: "—"
+                val lo = day.tempLow?.toInt()?.let { "$it°" } ?: "—"
+                val tempView = TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = "$hi / $lo"
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
+                }
+                row.addView(tempView)
+                block.addView(row)
             }
-            row.addView(tempView)
-            block.addView(row)
         }
         return block
     }
 
+    private fun translateWeatherCondition(raw: String): String {
+        return when (raw.trim().lowercase()) {
+            "clear-night" -> "Klar"
+            "sunny" -> "Sonnig"
+            "partlycloudy" -> "Teils bewölkt"
+            "cloudy" -> "Bewölkt"
+            "rainy" -> "Regen"
+            "pouring" -> "Starkregen"
+            "lightning", "lightning-rainy" -> "Gewitter"
+            "snowy", "snowy-rainy" -> "Schnee"
+            "fog" -> "Nebel"
+            "windy", "windy-variant" -> "Windig"
+            "hail" -> "Hagel"
+            else -> raw
+        }
+    }
+
     private fun createCountdownView(widget: MirrorWidgetConfig, gravity: Int): View {
         if (widget.entityId.startsWith("calendar.")) {
+            val maxEvents = widget.options["maxEvents"]?.toIntOrNull()?.coerceIn(1, 30) ?: 6
+            val showDate = widget.options["showDate"] == "true"
+            val hideEmpty = widget.options["hideEmpty"] == "true"
             val block = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setPadding(0, dp(4), 0, dp(8))
             }
             if (widget.label.isNotEmpty()) {
                 val header = TextView(this).apply {
                     typeface = lightTextTypeface
                     text = widget.label
+                    this.gravity = gravity
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
                     setTextColor(Color.parseColor("#AAAAAA"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
                     setPadding(0, 0, 0, dp(4))
                 }
                 block.addView(header)
             }
-            val events = calendarEvents[widget.entityId].orEmpty()
+            val events = calendarEvents[widget.entityId].orEmpty().take(maxEvents)
             if (events.isEmpty()) {
+                if (hideEmpty) {
+                    block.visibility = View.GONE
+                    return block
+                }
                 block.addView(createItemRow(MirrorItemState("Keine Termine", "mdi:calendar-blank"), gravity))
                 return block
             }
             val iconName = widget.iconOverride.ifBlank { "mdi:calendar-clock" }
             val glyph = iconMapper?.resolve(iconName).orEmpty()
+            val dateFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM.", java.util.Locale.GERMAN)
             for (event in events) {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     this.gravity = gravity or Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
                     setPadding(0, dp(3), 0, dp(3))
                 }
                 if (glyph.isNotEmpty() && mdiTypeface != null) {
@@ -1088,9 +1885,15 @@ class MirrorActivity :
                     }
                     row.addView(iconView)
                 }
+                val cdBase = event.countdownDisplay()
+                val cdText = if (showDate && event.startDate != null) {
+                    "$cdBase (${event.startDate.format(dateFmt)})"
+                } else {
+                    cdBase
+                }
                 val cdView = TextView(this).apply {
                     typeface = lightTextTypeface
-                    text = event.countdownDisplay()
+                    text = cdText
                     setTextColor(Color.parseColor("#AAAAAA"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(16f))
                     setPadding(0, 0, dp(10), 0)
@@ -1120,6 +1923,13 @@ class MirrorActivity :
         val domain = widget.entityId.substringBefore('.', "")
         val isSwitch = domain == "switch" || domain == "input_boolean"
         val isOn = state?.state.equals("on", ignoreCase = true)
+
+        val showStateText = widget.options["showStateText"] != "false"
+        val iconOnly = widget.options["iconOnly"] == "true"
+        val onText = widget.options["onText"].orEmpty().ifBlank { "An" }
+        val offText = widget.options["offText"].orEmpty().ifBlank { "Aus" }
+        val tapFeedback = widget.options["tapFeedback"].orEmpty().uppercase()
+
         val defaultIcon = when (domain) {
             "scene" -> "mdi:palette"
             "script" -> "mdi:script-text-play"
@@ -1128,8 +1938,8 @@ class MirrorActivity :
         }
         val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty().ifBlank { defaultIcon } }
         val name = widget.label.ifBlank { state?.friendlyName.orEmpty().ifBlank { widget.entityId } }
-        val text = if (isSwitch && state != null) {
-            "$name: ${if (isOn) "An" else "Aus"}"
+        val text = if (isSwitch && state != null && showStateText) {
+            "$name: ${if (isOn) onText else offText}"
         } else {
             name
         }
@@ -1138,12 +1948,23 @@ class MirrorActivity :
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             this.gravity = gravity or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
             isFocusable = true
             setOnClickListener { v ->
-                v.alpha = 0.4f
-                v.animate().alpha(1.0f).setDuration(150L).start()
+                if (tapFeedback == "PULSE") {
+                    v.scaleX = 0.88f
+                    v.scaleY = 0.88f
+                    v.alpha = 0.35f
+                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220L).start()
+                } else {
+                    v.alpha = 0.4f
+                    v.animate().alpha(1.0f).setDuration(150L).start()
+                }
                 haClient?.triggerActionEntity(widget.entityId)
             }
         }
@@ -1154,18 +1975,20 @@ class MirrorActivity :
                 typeface = mdiTypeface
                 this.text = glyph
                 setTextColor(color)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(24f))
-                setPadding(0, 0, dp(10), 0)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(if (iconOnly) 30f else 24f))
+                setPadding(0, 0, if (iconOnly) 0 else dp(10), 0)
             }
             row.addView(iconView)
         }
-        val textView = TextView(this).apply {
-            typeface = lightTextTypeface
-            this.text = text
-            setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(20f))
+        if (!iconOnly || glyph.isEmpty() || mdiTypeface == null) {
+            val textView = TextView(this).apply {
+                typeface = lightTextTypeface
+                this.text = text
+                setTextColor(color)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(20f))
+            }
+            row.addView(textView)
         }
-        row.addView(textView)
         return row
     }
 
@@ -1178,9 +2001,33 @@ class MirrorActivity :
         val name = widget.label.ifBlank { state?.friendlyName.orEmpty().ifBlank { "Klima" } }
         val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty().ifBlank { "mdi:thermostat" } }
 
+        val tempStep = widget.options["tempStep"]?.replace(',', '.')?.toFloatOrNull()?.coerceIn(0.1f, 5f) ?: 0.5f
+        val readOnly = widget.options["readOnly"] == "true"
+        val showCurrentTemp = widget.options["showCurrentTemp"] != "false"
+        val showHvacStatus = widget.options["showHvacStatus"] == "true"
+
+        val hvacText = if (showHvacStatus && state?.hvacAction?.isNotBlank() == true) {
+            val translated = when (state.hvacAction.lowercase()) {
+                "heating" -> "Heizt"
+                "cooling" -> "Kühlt"
+                "idle" -> "Inaktiv"
+                "off" -> "Aus"
+                "drying" -> "Entfeuchtet"
+                "fan" -> "Lüfter"
+                else -> state.hvacAction
+            }
+            " · $translated"
+        } else ""
+
+        val tempDisplay = if (showCurrentTemp) "$cur → $targetStr $unit" else "$targetStr $unit"
+
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             this.gravity = gravity or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(6), 0, dp(6))
         }
 
@@ -1198,32 +2045,34 @@ class MirrorActivity :
 
         val infoView = TextView(this).apply {
             typeface = lightTextTypeface
-            text = "$name: $cur → $targetStr $unit"
+            text = "$name: $tempDisplay$hvacText"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(19f))
-            setPadding(0, 0, dp(12), 0)
+            setPadding(0, 0, if (readOnly) 0 else dp(12), 0)
         }
         row.addView(infoView)
 
-        fun makeStepBtn(label: String, delta: Float): TextView {
-            return TextView(this).apply {
-                typeface = lightTextTypeface
-                text = label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(22f))
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { v ->
-                    v.alpha = 0.4f
-                    v.animate().alpha(1.0f).setDuration(150L).start()
-                    haClient?.setClimateTemperature(widget.entityId, target + delta)
+        if (!readOnly) {
+            fun makeStepBtn(label: String, delta: Float): TextView {
+                return TextView(this).apply {
+                    typeface = lightTextTypeface
+                    text = label
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(22f))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { v ->
+                        v.alpha = 0.4f
+                        v.animate().alpha(1.0f).setDuration(150L).start()
+                        haClient?.setClimateTemperature(widget.entityId, target + delta)
+                    }
                 }
             }
-        }
 
-        row.addView(makeStepBtn("−", -0.5f))
-        row.addView(makeStepBtn("+", 0.5f))
+            row.addView(makeStepBtn("−", -tempStep))
+            row.addView(makeStepBtn("+", tempStep))
+        }
         return row
     }
 
@@ -1231,18 +2080,23 @@ class MirrorActivity :
         val state = entityStates[widget.entityId]
         val name = widget.label.ifBlank { state?.friendlyName.orEmpty().ifBlank { widget.entityId } }
         val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty().ifBlank { "mdi:cctv" } }
-        val row = createItemRow(MirrorItemState(text = name, icon = icon), gravity)
+        val iconOnly = widget.options["iconOnly"] == "true"
+        val popupDuration = widget.options["popupDuration"]?.toIntOrNull() ?: 20
+        val row = createItemRow(
+            MirrorItemState(text = if (iconOnly) "" else name, icon = icon),
+            gravity
+        )
         row.isClickable = true
         row.isFocusable = true
         row.setOnClickListener { v ->
             v.alpha = 0.4f
             v.animate().alpha(1.0f).setDuration(150L).start()
-            showCameraPopup(widget.entityId, name)
+            showCameraPopup(widget.entityId, name, popupDuration)
         }
         return row
     }
 
-    private fun showCameraPopup(entityId: String, title: String) {
+    private fun showCameraPopup(entityId: String, title: String, durationSeconds: Int = 20) {
         val rawHaUrl = prefs.haUrl
         val token = prefs.haToken
         if (rawHaUrl.isBlank() || token.isBlank()) return
@@ -1308,7 +2162,9 @@ class MirrorActivity :
         }
         importantOverlay.visibility = View.VISIBLE
         importantOverlayContainer.addView(card)
-        mainHandler.postDelayed(closeTask, 20_000L)
+        if (durationSeconds > 0) {
+            mainHandler.postDelayed(closeTask, durationSeconds * 1000L)
+        }
 
         // 1) Try WebRTC live view via on-demand WebView (supports Google Nest & modern HA cameras)
         val wv = WebView(this).apply {
@@ -1474,19 +2330,29 @@ class MirrorActivity :
     private fun createLightRow(widget: MirrorWidgetConfig, gravity: Int): View {
         val state = entityStates[widget.entityId]
         val isOn = state?.state.equals("on", ignoreCase = true)
+
+        val showStateText = widget.options["showStateText"] != "false"
+        val iconOnly = widget.options["iconOnly"] == "true"
+        val onText = widget.options["onText"].orEmpty().ifBlank { "An" }
+        val offText = widget.options["offText"].orEmpty().ifBlank { "Aus" }
+
         val defaultIcon = if (isOn) "mdi:lightbulb" else "mdi:lightbulb-outline"
         val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty().ifBlank { defaultIcon } }
         val name = widget.label.ifBlank { state?.friendlyName.orEmpty().ifBlank { widget.entityId } }
         val stateLabel = when {
             state == null -> "—"
-            isOn -> "An"
-            else -> "Aus"
+            isOn -> onText
+            else -> offText
         }
         val color = if (isOn) Color.WHITE else Color.parseColor("#888888")
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             this.gravity = gravity or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
             isFocusable = true
@@ -1503,19 +2369,21 @@ class MirrorActivity :
                 typeface = mdiTypeface
                 text = glyph
                 setTextColor(color)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(26f))
-                setPadding(0, 0, dp(10), 0)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(if (iconOnly) 32f else 26f))
+                setPadding(0, 0, if (iconOnly) 0 else dp(10), 0)
             }
             row.addView(iconView)
         }
 
-        val textView = TextView(this).apply {
-            typeface = lightTextTypeface
-            text = "$name: $stateLabel"
-            setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(22f))
+        if (!iconOnly || glyph.isEmpty() || mdiTypeface == null) {
+            val textView = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = if (showStateText) "$name: $stateLabel" else name
+                setTextColor(color)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(22f))
+            }
+            row.addView(textView)
         }
-        row.addView(textView)
 
         return row
     }
@@ -1523,21 +2391,40 @@ class MirrorActivity :
     private fun createGraphWidgetView(widget: MirrorWidgetConfig, gravity: Int): View {
         val state = entityStates[widget.entityId]
         val icon = widget.iconOverride.ifBlank { state?.icon.orEmpty().ifBlank { "mdi:chart-line" } }
+        val showCurrent = widget.options["showCurrent"] != "false"
+        val showMinMax = widget.options["showMinMax"] != "false"
+        val (graphW, graphH) = when (widget.options["graphSize"]?.uppercase()) {
+            "COMPACT" -> 220 to 70
+            "LARGE" -> 360 to 135
+            else -> 280 to 96
+        }
+
         val valueText = state?.formattedValue() ?: "—"
-        val headerText = if (widget.label.isNotEmpty()) "${widget.label}: $valueText" else valueText
+        val headerText = when {
+            showCurrent && widget.label.isNotEmpty() -> "${widget.label}: $valueText"
+            showCurrent -> valueText
+            else -> widget.label
+        }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(6), 0, dp(10))
         }
 
-        container.addView(createItemRow(MirrorItemState(text = headerText, icon = icon), gravity))
+        if (headerText.isNotEmpty()) {
+            container.addView(createItemRow(MirrorItemState(text = headerText, icon = icon), gravity))
+        }
 
         val graph = SensorGraphView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(280), dp(96)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(graphW), dp(graphH)).apply {
                 topMargin = dp(4)
             }
+            setShowMinMax(showMinMax)
             setPoints(historySeries[widget.entityId].orEmpty())
         }
         container.addView(graph)
@@ -1548,6 +2435,10 @@ class MirrorActivity :
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(4), 0, dp(8))
         }
 
@@ -1555,6 +2446,11 @@ class MirrorActivity :
             val header = TextView(this).apply {
                 typeface = lightTextTypeface
                 text = widget.label
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setTextColor(Color.parseColor("#AAAAAA"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
                 setPadding(0, 0, 0, dp(4))
@@ -1562,11 +2458,37 @@ class MirrorActivity :
             block.addView(header)
         }
 
+        val maxItems = widget.options["maxItems"]?.toIntOrNull()?.coerceIn(1, 100) ?: 10
+        val showCompleted = widget.options["showCompleted"] != "false"
+        val showDueDate = widget.options["showDueDate"] != "false"
+        val dueFilter = widget.options["dueFilter"].orEmpty().trim().uppercase()
+        val hideEmpty = widget.options["hideEmpty"] == "true"
+        val todayEpoch = java.time.LocalDate.now().toEpochDay()
+
         val items = todoItems[widget.entityId].orEmpty()
+            .filter { item ->
+                if (!showCompleted && item.isCompleted) return@filter false
+                when (dueFilter) {
+                    "TODAY" -> item.dueSortKey() <= todayEpoch
+                    "TOMORROW" -> item.dueSortKey() <= todayEpoch + 1L
+                    else -> true
+                }
+            }
+            .take(maxItems)
+
         if (items.isEmpty()) {
+            if (hideEmpty) {
+                block.visibility = View.GONE
+                return block
+            }
             val emptyView = TextView(this).apply {
                 typeface = lightTextTypeface
                 text = "Keine offenen Aufgaben"
+                this.gravity = gravity
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setTextColor(Color.parseColor("#666666"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(17f))
             }
@@ -1624,7 +2546,7 @@ class MirrorActivity :
             row.addView(textView)
 
             var dueView: TextView? = null
-            if (dueFormatted.isNotEmpty()) {
+            if (showDueDate && dueFormatted.isNotEmpty()) {
                 dueView = TextView(this).apply {
                     typeface = lightTextTypeface
                     text = dueFormatted
@@ -1691,8 +2613,23 @@ class MirrorActivity :
     private fun createMediaPlayerView(widget: MirrorWidgetConfig, gravity: Int): View {
         val state = entityStates[widget.entityId]
         val isPlaying = state?.state.equals("playing", ignoreCase = true)
+        val isIdle = state == null ||
+            state.state.equals("off", ignoreCase = true) ||
+            state.state.equals("idle", ignoreCase = true) ||
+            state.state.equals("standby", ignoreCase = true) ||
+            state.state.equals("unavailable", ignoreCase = true)
         val isOff = state == null || state.state.equals("off", ignoreCase = true) ||
             state.state.equals("unavailable", ignoreCase = true)
+
+        val showCover = widget.options["showCover"] != "false"
+        val coverSizeDp = widget.options["coverSize"]?.toIntOrNull()?.coerceIn(32, 128) ?: 72
+        val showControls = widget.options["showControls"] != "false"
+        val hideWhenIdle = widget.options["hideWhenIdle"] == "true"
+        val showArtist = widget.options["showArtist"] != "false"
+
+        if (hideWhenIdle && isIdle) {
+            return View(this).apply { visibility = View.GONE }
+        }
 
         val title = state?.mediaTitle.orEmpty().ifBlank {
             widget.label.ifBlank { state?.friendlyName.orEmpty().ifBlank { widget.entityId } }
@@ -1710,42 +2647,49 @@ class MirrorActivity :
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             this.gravity = gravity or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setPadding(0, dp(6), 0, dp(10))
         }
 
-        val coverSize = (dp(72) * prefs.fontScale).toInt()
-        val picPath = state?.entityPicture.orEmpty()
-        val fullCoverUrl = resolveMediaPictureUrl(picPath)
-        val cachedCover = if (fullCoverUrl.isNotEmpty()) coverCache[fullCoverUrl] else null
-        if (fullCoverUrl.isNotEmpty() && cachedCover == null) {
-            fetchCoverAsync(fullCoverUrl)
-        }
+        if (showCover) {
+            val coverSize = (dp(coverSizeDp) * prefs.fontScale).toInt()
+            val picPath = state?.entityPicture.orEmpty()
+            val fullCoverUrl = resolveMediaPictureUrl(picPath)
+            val cachedCover = if (fullCoverUrl.isNotEmpty()) coverCache[fullCoverUrl] else null
+            if (fullCoverUrl.isNotEmpty() && cachedCover == null) {
+                fetchCoverAsync(fullCoverUrl)
+            }
 
-        val coverView: View = if (cachedCover != null) {
-            ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(coverSize, coverSize).apply {
-                    marginEnd = dp(14)
+            val coverView: View = if (cachedCover != null) {
+                ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(coverSize, coverSize).apply {
+                        marginEnd = dp(14)
+                    }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(cachedCover)
                 }
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(cachedCover)
+            } else {
+                val musicGlyph = iconMapper?.resolve("mdi:music").orEmpty()
+                TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(coverSize, coverSize).apply {
+                        marginEnd = dp(14)
+                    }
+                    setBackgroundColor(Color.parseColor("#141414"))
+                    this.gravity = Gravity.CENTER
+                    if (mdiTypeface != null && musicGlyph.isNotEmpty()) {
+                        typeface = mdiTypeface
+                        text = musicGlyph
+                    } else {
+                        text = "♪"
+                    }
+                    setTextColor(Color.parseColor("#666666"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(28f))
+                }
             }
-        } else {
-            val musicGlyph = iconMapper?.resolve("mdi:music").orEmpty()
-            TextView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(coverSize, coverSize).apply {
-                    marginEnd = dp(14)
-                }
-                setBackgroundColor(Color.parseColor("#141414"))
-                this.gravity = Gravity.CENTER
-                if (mdiTypeface != null && musicGlyph.isNotEmpty()) {
-                    typeface = mdiTypeface
-                    text = musicGlyph
-                } else {
-                    text = "♪"
-                }
-                setTextColor(Color.parseColor("#666666"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(28f))
-            }
+            root.addView(coverView)
         }
 
         val infoCol = LinearLayout(this).apply {
@@ -1767,39 +2711,42 @@ class MirrorActivity :
         }
         infoCol.addView(titleView)
 
-        val subtitleView = TextView(this).apply {
-            typeface = lightTextTypeface
-            text = subtitle
-            setTextColor(Color.parseColor("#AAAAAA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        infoCol.addView(subtitleView)
-
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            this.gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, 0)
-        }
-
-        controls.addView(createMediaButton("mdi:skip-previous", "⏮") {
-            haClient?.callMediaService(widget.entityId, "media_previous_track")
-        })
-        controls.addView(
-            createMediaButton(
-                if (isPlaying) "mdi:pause" else "mdi:play",
-                if (isPlaying) "⏸" else "▶"
-            ) {
-                haClient?.callMediaService(widget.entityId, "media_play_pause")
+        if (showArtist) {
+            val subtitleView = TextView(this).apply {
+                typeface = lightTextTypeface
+                text = subtitle
+                setTextColor(Color.parseColor("#AAAAAA"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, spScaled(15f))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
             }
-        )
-        controls.addView(createMediaButton("mdi:skip-next", "⏭") {
-            haClient?.callMediaService(widget.entityId, "media_next_track")
-        })
-        infoCol.addView(controls)
+            infoCol.addView(subtitleView)
+        }
 
-        root.addView(coverView)
+        if (showControls) {
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                this.gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, 0)
+            }
+
+            controls.addView(createMediaButton("mdi:skip-previous", "⏮") {
+                haClient?.callMediaService(widget.entityId, "media_previous_track")
+            })
+            controls.addView(
+                createMediaButton(
+                    if (isPlaying) "mdi:pause" else "mdi:play",
+                    if (isPlaying) "⏸" else "▶"
+                ) {
+                    haClient?.callMediaService(widget.entityId, "media_play_pause")
+                }
+            )
+            controls.addView(createMediaButton("mdi:skip-next", "⏭") {
+                haClient?.callMediaService(widget.entityId, "media_next_track")
+            })
+            infoCol.addView(controls)
+        }
+
         root.addView(infoCol)
         return root
     }
@@ -2040,5 +2987,9 @@ class MirrorActivity :
     companion object {
         private const val PIXEL_SHIFT_INTERVAL_MS = 3 * 60 * 1000L
         private const val TODO_POLL_INTERVAL_MS = 30 * 1000L
+        private const val WATCHDOG_INTERVAL_MS = 60 * 1000L
+        private const val TIMER_TICK_INTERVAL_MS = 1000L
+        private const val SOFT_POWER_ON_DELAY_MS = 120L
+        private const val SOFT_POWER_OFF_DELAY_MS = 340L
     }
 }

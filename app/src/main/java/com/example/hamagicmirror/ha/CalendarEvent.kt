@@ -13,7 +13,8 @@ data class CalendarEvent(
     val startDisplay: String,
     val isAllDay: Boolean,
     val location: String = "",
-    val startDate: LocalDate? = null
+    val startDate: LocalDate? = null,
+    val endTimeDisplay: String = ""
 ) {
     fun countdownDisplay(today: LocalDate = LocalDate.now()): String {
         val d = startDate ?: return startDisplay
@@ -65,13 +66,20 @@ object CalendarEventParser {
                 else -> continue
             }
 
+            val endObj = obj.optJSONObject("end")
+            val endDateTimeStr = endObj?.optString("dateTime", "").orEmpty().trim()
+            val endTimeStr = if (!allDay && endDateTimeStr.isNotEmpty()) {
+                formatTimeOnly(endDateTimeStr, zoneId)
+            } else ""
+
             result.add(
                 CalendarEvent(
                     summary = summary,
                     startDisplay = display,
                     isAllDay = allDay,
                     location = location,
-                    startDate = parsedDate
+                    startDate = parsedDate,
+                    endTimeDisplay = endTimeStr
                 )
             )
         }
@@ -100,6 +108,15 @@ object CalendarEventParser {
             formatCountdown(date, today)
         } catch (_: Exception) {
             trimmed
+        }
+    }
+
+    private fun formatTimeOnly(raw: String, zoneId: ZoneId): String {
+        return try {
+            val zdt = OffsetDateTime.parse(raw).atZoneSameInstant(zoneId)
+            zdt.format(timeFormatter)
+        } catch (_: Exception) {
+            ""
         }
     }
 
