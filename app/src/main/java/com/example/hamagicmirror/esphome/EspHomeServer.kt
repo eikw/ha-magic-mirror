@@ -52,6 +52,7 @@ class EspHomeServer(
         fun onSoftPowerOn() {}
         fun onSoftPowerOff() {}
         fun onRestartApp() {}
+        fun onShutdownDevice() {}
         fun onClockVisibleChanged(visible: Boolean)
         fun onPixelShiftChanged(enabled: Boolean) {}
         fun onClockPositionChanged(zoneName: String) {}
@@ -394,6 +395,16 @@ class EspHomeServer(
                         )
                     )
                     send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_BUTTON_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesButton(
+                            objectId = "shutdown_device",
+                            key = EspHomeMessages.KEY_SHUTDOWN_DEVICE_BUTTON,
+                            name = "Shutdown Device",
+                            uniqueId = "ha_mirror_shutdown_device",
+                            icon = "mdi:power"
+                        )
+                    )
+                    send(
                         EspHomeMessages.MSG_LIST_ENTITIES_NUMBER_RESPONSE,
                         EspHomeMessages.encodeListEntitiesNumber(
                             objectId = "speaker_volume",
@@ -693,6 +704,11 @@ class EspHomeServer(
                         EspHomeMessages.KEY_RESTART_APP_BUTTON -> {
                             mainHandler.post {
                                 listener.onRestartApp()
+                            }
+                        }
+                        EspHomeMessages.KEY_SHUTDOWN_DEVICE_BUTTON -> {
+                            mainHandler.post {
+                                listener.onShutdownDevice()
                             }
                         }
                     }

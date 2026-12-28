@@ -53,6 +53,7 @@ object EspHomeMessages {
     const val KEY_SOFT_POWER_ON_BUTTON = 30
     const val KEY_SOFT_POWER_OFF_BUTTON = 31
     const val KEY_RESTART_APP_BUTTON = 32
+    const val KEY_SHUTDOWN_DEVICE_BUTTON = 33
     const val KEY_SPEAKER_VOLUME_NUMBER = 40
     const val KEY_SERVICE_SHOW_MESSAGE = 100
     const val KEY_SERVICE_PLAY_AUDIO = 101

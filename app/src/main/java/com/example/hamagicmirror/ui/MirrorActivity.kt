@@ -643,6 +643,21 @@ class MirrorActivity :
         }, 300L)
     }
 
+    override fun onShutdownDevice() {
+        android.util.Log.i("MirrorActivity", "Shutting down device via ESPHome button")
+        Thread({
+            try {
+                val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "svc power shutdown || reboot -p"))
+                process.waitFor()
+            } catch (e: Exception) {
+                android.util.Log.w("MirrorActivity", "Device shutdown failed", e)
+            }
+        }, "device-shutdown").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun runWatchdogCheck() {
         if (espHomeServer?.isHealthy() == false) {
             android.util.Log.w("Watchdog", "EspHomeServer unhealthy — restarting")
