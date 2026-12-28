@@ -1,52 +1,57 @@
 package com.example.hamagicmirror.ui
 
-import android.app.Activity
 import android.os.Bundle
-import android.widget.Button
-import android.widget.EditText
-import com.example.hamagicmirror.R
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.example.hamagicmirror.config.MirrorPreferences
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.ui.compose.SettingsScreen
+import com.example.hamagicmirror.ui.compose.SettingsUiState
+import com.example.hamagicmirror.ui.theme.MirrorTheme
 
-class SettingsActivity : Activity() {
+class SettingsActivity : ComponentActivity() {
 
     private lateinit var prefs: MirrorPreferences
-    private lateinit var inputDeviceName: EditText
-    private lateinit var inputEncryptionKey: EditText
-    private lateinit var inputHaUrl: EditText
-    private lateinit var inputHaToken: EditText
-    private lateinit var inputWidgets: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_settings)
 
         prefs = MirrorPreferences(this)
-        inputDeviceName = findViewById(R.id.inputDeviceName)
-        inputEncryptionKey = findViewById(R.id.inputEncryptionKey)
-        inputHaUrl = findViewById(R.id.inputHaUrl)
-        inputHaToken = findViewById(R.id.inputHaToken)
-        inputWidgets = findViewById(R.id.inputWidgets)
+        val initialState = SettingsUiState(
+            deviceName = prefs.deviceName,
+            encryptionKey = prefs.getOrCreateEncryptionKey(),
+            haUrl = prefs.haUrl,
+            haToken = prefs.haToken,
+            widgetsText = formatWidgets(prefs.getWidgets())
+        )
 
-        inputDeviceName.setText(prefs.deviceName)
-        inputEncryptionKey.setText(prefs.getOrCreateEncryptionKey())
-        inputHaUrl.setText(prefs.haUrl)
-        inputHaToken.setText(prefs.haToken)
-        inputWidgets.setText(formatWidgets(prefs.getWidgets()))
-
-        findViewById<Button>(R.id.btnCancel).setOnClickListener {
-            finish()
-        }
-
-        findViewById<Button>(R.id.btnSave).setOnClickListener {
-            prefs.deviceName = inputDeviceName.text.toString()
-            prefs.setEncryptionKey(inputEncryptionKey.text.toString())
-            prefs.haUrl = inputHaUrl.text.toString()
-            prefs.haToken = inputHaToken.text.toString()
-            prefs.setWidgets(parseWidgetLines(inputWidgets.text.toString()))
-            finish()
+        setContent {
+            var state by remember { mutableStateOf(initialState) }
+            MirrorTheme {
+                SettingsScreen(
+                    state = state,
+                    onDeviceNameChange = { state = state.copy(deviceName = it) },
+                    onEncryptionKeyChange = { state = state.copy(encryptionKey = it) },
+                    onHaUrlChange = { state = state.copy(haUrl = it) },
+                    onHaTokenChange = { state = state.copy(haToken = it) },
+                    onWidgetsTextChange = { state = state.copy(widgetsText = it) },
+                    onCancel = { finish() },
+                    onSave = {
+                        prefs.deviceName = state.deviceName
+                        prefs.setEncryptionKey(state.encryptionKey)
+                        prefs.haUrl = state.haUrl
+                        prefs.haToken = state.haToken
+                        prefs.setWidgets(parseWidgetLines(state.widgetsText))
+                        finish()
+                    }
+                )
+            }
         }
     }
 
