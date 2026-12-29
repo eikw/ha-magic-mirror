@@ -8,6 +8,7 @@ import com.example.hamagicmirror.ha.HaMessageParser
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.update.UpdateState
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -45,6 +46,9 @@ class MirrorWebServer(
         fun onSoftPowerOff() {}
         fun onPlayAudio(audioBytes: ByteArray) {}
         fun onPlayAudioUrl(url: String, volume: String, text: String, durationSeconds: Int?) {}
+        fun onCheckForAppUpdate() {}
+        fun onInstallAppUpdate() {}
+        fun getAppUpdateState(): UpdateState = UpdateState()
         fun getHaConnectionStatus(): String
     }
 
@@ -172,6 +176,17 @@ class MirrorWebServer(
                 method == "GET" && path == "/api/screenshot" -> {
                     writeScreenshotResponse(output)
                 }
+                method == "GET" && path == "/api/update" -> {
+                    writeResponse(output, 200, "application/json; charset=utf-8", buildUpdateStateJson())
+                }
+                method == "POST" && path == "/api/update/check" -> {
+                    mainHandler.post { listener.onCheckForAppUpdate() }
+                    writeResponse(output, 200, "application/json; charset=utf-8", JSONObject().put("ok", true).toString())
+                }
+                method == "POST" && path == "/api/update/install" -> {
+                    mainHandler.post { listener.onInstallAppUpdate() }
+                    writeResponse(output, 200, "application/json; charset=utf-8", JSONObject().put("ok", true).toString())
+                }
                 else -> {
                     writeResponse(output, 404, "text/plain; charset=utf-8", "Not Found")
                 }
@@ -183,6 +198,21 @@ class MirrorWebServer(
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun buildUpdateStateJson(): String {
+        val st = listener.getAppUpdateState()
+        return JSONObject()
+            .put("currentVersion", st.currentVersion)
+            .put("latestVersion", st.latestVersion)
+            .put("hasUpdate", st.hasUpdate)
+            .put("inProgress", st.inProgress)
+            .put("hasProgress", st.hasProgress)
+            .put("progress", st.progress.toDouble())
+            .put("installMode", st.installMode.label)
+            .put("releaseUrl", st.releaseUrl)
+            .put("statusMessage", st.statusMessage)
+            .toString()
     }
 
     private fun buildConfigJson(): String {
@@ -682,6 +712,15 @@ class MirrorWebServer(
   </div>
 
   <div class="card">
+    <h2>App-Update (OTA via GitHub Releases)</h2>
+    <div id="updateStatus" class="muted" style="margin-bottom:8px">Lade Update-Status…</div>
+    <div class="row" style="gap:8px;align-items:center">
+      <button type="button" onclick="checkAppUpdate()">Auf Update prüfen</button>
+      <button type="button" id="installUpdateBtn" onclick="installAppUpdate()" disabled>Update installieren</button>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>ESPHome Verbindung</h2>
     <label>Gerätename (mDNS / Port 6053)</label>
     <input id="deviceName" placeholder="ha-magic-mirror">
@@ -893,6 +932,35 @@ async function syncDisplayState() {
     document.getElementById('brightVal').textContent = b + '%';
     document.getElementById('haStatus').textContent = cfg.haStatus || 'Nicht verbunden';
   } catch (_) {}
+  syncUpdateState();
+}
+
+async function syncUpdateState() {
+  try {
+    const res = await fetch('/api/update');
+    const st = await res.json();
+    const el = document.getElementById('updateStatus');
+    const btn = document.getElementById('installUpdateBtn');
+    if (el) {
+      const pct = st.inProgress && st.hasProgress ? ' (' + Math.round(st.progress) + '%)' : '';
+      const mode = st.installMode ? ' • Modus: ' + st.installMode : '';
+      const msg = st.statusMessage ? ' — ' + st.statusMessage : '';
+      el.textContent = 'Installiert: ' + st.currentVersion + ' • Neueste: ' + st.latestVersion + pct + mode + msg;
+    }
+    if (btn) {
+      btn.disabled = !st.hasUpdate || st.inProgress;
+    }
+  } catch (_) {}
+}
+
+async function checkAppUpdate() {
+  await fetch('/api/update/check', { method: 'POST' });
+  setTimeout(syncUpdateState, 800);
+}
+
+async function installAppUpdate() {
+  await fetch('/api/update/install', { method: 'POST' });
+  setTimeout(syncUpdateState, 500);
 }
 
 const ZONE_LABELS = {

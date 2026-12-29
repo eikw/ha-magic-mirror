@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import com.example.hamagicmirror.update.UpdateState
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.PushbackInputStream
@@ -64,6 +65,8 @@ class EspHomeServer(
         fun onMessagePositionChanged(position: String) {}
         fun onLayoutProfileChanged(profile: String) {}
         fun onSpeakerVolumeChanged(percent: Float) {}
+        fun onCheckForAppUpdate() {}
+        fun onInstallAppUpdate() {}
         fun onShowMessage(
             text: String,
             icon: String,
@@ -131,6 +134,9 @@ class EspHomeServer(
     @Volatile
     var speakerVolumePercent: Float = initialSpeakerVolumePercent.coerceIn(0f, 100f)
         private set
+
+    @Volatile
+    private var updateState: UpdateState = UpdateState()
 
     private val metricsRunnable = object : Runnable {
         override fun run() {
@@ -280,6 +286,31 @@ class EspHomeServer(
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, msgPosPayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, layoutProfilePayload)
                 client.send(EspHomeMessages.MSG_NUMBER_STATE_RESPONSE, volumePayload)
+            }
+        }
+    }
+
+    fun updateAppUpdateState(state: UpdateState) {
+        updateState = state
+        broadcastUpdateState()
+    }
+
+    private fun broadcastUpdateState() {
+        val st = updateState
+        val payload = EspHomeMessages.encodeUpdateState(
+            key = EspHomeMessages.KEY_APP_UPDATE,
+            inProgress = st.inProgress,
+            hasProgress = st.hasProgress,
+            progress = st.progress,
+            currentVersion = st.currentVersion,
+            latestVersion = st.latestVersion,
+            title = st.title,
+            releaseSummary = st.releaseSummary,
+            releaseUrl = st.releaseUrl
+        )
+        for (client in clients) {
+            if (client.subscribedStates) {
+                client.send(EspHomeMessages.MSG_UPDATE_STATE_RESPONSE, payload)
             }
         }
     }
@@ -566,6 +597,10 @@ class EspHomeServer(
                         EspHomeMessages.MSG_LIST_ENTITIES_SERVICES_RESPONSE,
                         EspHomeMessages.encodeListEntitiesPlayAudioService()
                     )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_UPDATE_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesAppUpdate()
+                    )
                     send(EspHomeMessages.MSG_LIST_ENTITIES_DONE_RESPONSE, ByteArray(0))
                 }
 
@@ -645,6 +680,7 @@ class EspHomeServer(
                             speakerVolumePercent
                         )
                     )
+                    broadcastUpdateState()
                     broadcastSensors()
                 }
 
@@ -771,6 +807,20 @@ class EspHomeServer(
                         EspHomeMessages.KEY_SHUTDOWN_DEVICE_BUTTON -> {
                             mainHandler.post {
                                 listener.onShutdownDevice()
+                            }
+                        }
+                    }
+                }
+
+                EspHomeMessages.MSG_UPDATE_COMMAND_REQUEST -> {
+                    val cmd = EspHomeMessages.decodeUpdateCommand(frame.payload)
+                    if (cmd.key == EspHomeMessages.KEY_APP_UPDATE) {
+                        when (cmd.command) {
+                            EspHomeMessages.UPDATE_COMMAND_CHECK -> mainHandler.post {
+                                listener.onCheckForAppUpdate()
+                            }
+                            EspHomeMessages.UPDATE_COMMAND_UPDATE -> mainHandler.post {
+                                listener.onInstallAppUpdate()
                             }
                         }
                     }

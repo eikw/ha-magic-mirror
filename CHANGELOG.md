@@ -2,6 +2,19 @@
 
 Alle nennenswerten Änderungen an **HA Magic Mirror** werden in dieser Datei dokumentiert.
 
+## [v0.4.0] - 2026-12-29
+
+### Hinzugefügt
+- **OTA App-Updates via Home Assistant `update`-Entity (#26):**
+  - `AppUpdater` mit automatischer GitHub-Releases-Prüfung (30 s nach Start & alle 12 h), APK-Download mit Fortschritt (`0–100 %`) und optionaler SHA-256-Prüfung.
+  - Automatische 3-stufige Installation: **Device Owner (Silent)** → **Root (Silent)** → **Standard-Android Dialog**.
+  - Automatischer Neustart nach dem Update (`MY_PACKAGE_REPLACED`-Receiver).
+  - Optionale Device-Owner-Registrierung (`MirrorDeviceAdminReceiver`).
+  - ESPHome Native API `update`-Entity (`app_update`) inkl. Fortschritt, Version, Release-Summary, `CHECK` & `UPDATE`.
+  - Neue Update-Karte in der Web-UI (`:8080`) inkl. `/api/update`, `/api/update/check` und `/api/update/install`.
+  - GitHub Actions Workflow (`.github/workflows/release.yml`) für signierte Releases inkl. SHA-256-Prüfsumme.
+  - Optionale Release-Signatur via `keystore.properties` oder Umgebungsvariablen (Fallback auf `debug`).
+
 ## [v0.3.0] - 2026-12-29
 
 ### Hinzugefügt

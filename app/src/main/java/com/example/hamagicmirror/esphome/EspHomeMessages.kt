@@ -36,6 +36,9 @@ object EspHomeMessages {
     const val MSG_SELECT_COMMAND_REQUEST = 54
     const val MSG_LIST_ENTITIES_BUTTON_RESPONSE = 61
     const val MSG_BUTTON_COMMAND_REQUEST = 62
+    const val MSG_LIST_ENTITIES_UPDATE_RESPONSE = 109
+    const val MSG_UPDATE_STATE_RESPONSE = 110
+    const val MSG_UPDATE_COMMAND_REQUEST = 111
 
     // Entity & Service keys
     const val KEY_DISPLAY_LIGHT = 1
@@ -57,6 +60,7 @@ object EspHomeMessages {
     const val KEY_RESTART_APP_BUTTON = 32
     const val KEY_SHUTDOWN_DEVICE_BUTTON = 33
     const val KEY_SPEAKER_VOLUME_NUMBER = 40
+    const val KEY_APP_UPDATE = 50
     const val KEY_SERVICE_SHOW_MESSAGE = 100
     const val KEY_SERVICE_PLAY_AUDIO = 101
 
@@ -72,6 +76,13 @@ object EspHomeMessages {
 
     // Number modes (api.proto NumberMode)
     const val NUMBER_MODE_SLIDER = 2
+
+    // Entity categories (api.proto EntityCategory)
+    const val ENTITY_CATEGORY_CONFIG = 1
+
+    // Update commands (api.proto UpdateCommand)
+    const val UPDATE_COMMAND_UPDATE = 1
+    const val UPDATE_COMMAND_CHECK = 2
 
     data class HelloRequest(
         val clientInfo: String = "",
@@ -111,6 +122,11 @@ object EspHomeMessages {
         val state: Float = 0f
     )
 
+    data class UpdateCommand(
+        val key: Int = 0,
+        val command: Int = 0
+    )
+
     fun decodeHelloRequest(data: ByteArray): HelloRequest {
         val reader = ProtoWire.Reader(data)
         var clientInfo = ""
@@ -134,7 +150,7 @@ object EspHomeMessages {
         val w = ProtoWire.Writer()
         w.writeVarintField(1, 1) // api_version_major
         w.writeVarintField(2, 10) // api_version_minor
-        w.writeStringField(3, "ha-magic-mirror 0.3.0")
+        w.writeStringField(3, "ha-magic-mirror 0.4.0")
         w.writeStringField(4, deviceName)
         return w.toByteArray()
     }
@@ -430,6 +446,60 @@ object EspHomeMessages {
             w.writeBoolFieldAlways(3, true) // missing_state
         }
         return w.toByteArray()
+    }
+
+    fun encodeListEntitiesAppUpdate(): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, "app_update")
+        w.writeFixed32Field(2, KEY_APP_UPDATE)
+        w.writeStringField(3, "App Update")
+        w.writeStringField(4, "ha_mirror_app_update")
+        w.writeStringField(5, "mdi:update")
+        w.writeVarintField(7, ENTITY_CATEGORY_CONFIG)
+        return w.toByteArray()
+    }
+
+    fun encodeUpdateState(
+        key: Int,
+        inProgress: Boolean,
+        hasProgress: Boolean,
+        progress: Float,
+        currentVersion: String,
+        latestVersion: String,
+        title: String,
+        releaseSummary: String,
+        releaseUrl: String
+    ): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeFixed32Field(1, key)
+        w.writeBoolField(3, inProgress)
+        w.writeBoolField(4, hasProgress)
+        if (hasProgress) {
+            w.writeFloatField(5, progress.coerceIn(0f, 100f))
+        }
+        w.writeStringField(6, currentVersion)
+        w.writeStringField(7, latestVersion)
+        w.writeStringField(8, title)
+        w.writeStringField(9, releaseSummary)
+        w.writeStringField(10, releaseUrl)
+        return w.toByteArray()
+    }
+
+    fun decodeUpdateCommand(data: ByteArray): UpdateCommand {
+        val reader = ProtoWire.Reader(data)
+        var key = 0
+        var command = 0
+        while (reader.hasRemaining()) {
+            val tag = reader.readTag()
+            val field = tag ushr 3
+            val wire = tag and 0x07
+            when (field) {
+                1 -> key = reader.readFixed32()
+                2 -> command = reader.readVarint()
+                else -> reader.skipField(wire)
+            }
+        }
+        return UpdateCommand(key, command)
     }
 
     fun decodeLightCommand(data: ByteArray): LightCommand {

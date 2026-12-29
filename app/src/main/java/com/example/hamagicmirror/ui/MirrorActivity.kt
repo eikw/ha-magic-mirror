@@ -74,6 +74,8 @@ import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.update.AppUpdater
+import com.example.hamagicmirror.update.UpdateState
 import com.example.hamagicmirror.web.MirrorWebServer
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -99,6 +101,11 @@ class MirrorActivity :
     private var haCalendarClient: HaCalendarClient? = null
     private var haHistoryClient: HaHistoryClient? = null
     private val announcementPlayer by lazy { AnnouncementPlayer(applicationContext) }
+    private val appUpdater by lazy {
+        AppUpdater(applicationContext) { state ->
+            espHomeServer?.updateAppUpdateState(state)
+        }
+    }
     private var espHomeServer: EspHomeServer? = null
     private var nsdAdvertiser: EspHomeNsdAdvertiser? = null
     private var webServer: MirrorWebServer? = null
@@ -145,6 +152,12 @@ class MirrorActivity :
         override fun run() {
             runWatchdogCheck()
             mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
+        }
+    }
+    private val updateCheckRunnable = object : Runnable {
+        override fun run() {
+            appUpdater.checkForUpdateAsync()
+            mainHandler.postDelayed(this, UPDATE_CHECK_INTERVAL_MS)
         }
     }
     private val coverCache = HashMap<String, Bitmap>()
@@ -309,6 +322,9 @@ class MirrorActivity :
 
         applyNotificationBannerPosition()
         schedulePixelShift()
+        espHomeServer?.updateAppUpdateState(appUpdater.state)
+        mainHandler.removeCallbacks(updateCheckRunnable)
+        mainHandler.postDelayed(updateCheckRunnable, UPDATE_INITIAL_DELAY_MS)
         mainHandler.removeCallbacks(watchdogRunnable)
         mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         mainHandler.removeCallbacks(todoPollRunnable)
@@ -376,6 +392,7 @@ class MirrorActivity :
     private fun stopServices() {
         cancelPendingSoftPower()
         mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.removeCallbacks(updateCheckRunnable)
         mainHandler.removeCallbacks(pixelShiftRunnable)
         mainHandler.removeCallbacks(todoPollRunnable)
         for (runnable in notificationTimers.values) {
@@ -447,6 +464,9 @@ class MirrorActivity :
         applyClockVisibility(clockVisible)
         applyNotificationBannerPosition()
         schedulePixelShift()
+        espHomeServer?.updateAppUpdateState(appUpdater.state)
+        mainHandler.removeCallbacks(updateCheckRunnable)
+        mainHandler.postDelayed(updateCheckRunnable, UPDATE_INITIAL_DELAY_MS)
         mainHandler.removeCallbacks(watchdogRunnable)
         mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         mainHandler.removeCallbacks(todoPollRunnable)
@@ -765,6 +785,16 @@ class MirrorActivity :
         prefs.monochromeModeEnabled = enabled
         renderAllZones()
     }
+
+    override fun onCheckForAppUpdate() {
+        appUpdater.checkForUpdateAsync()
+    }
+
+    override fun onInstallAppUpdate() {
+        appUpdater.installLatestAsync()
+    }
+
+    override fun getAppUpdateState(): UpdateState = appUpdater.state
 
     override fun onClockPositionChanged(zoneName: String) {
         prefs.clockZone = MirrorZone.fromString(zoneName)
@@ -1320,6 +1350,8 @@ class MirrorActivity :
         private const val PIXEL_SHIFT_INTERVAL_MS = 3 * 60 * 1000L
         private const val TODO_POLL_INTERVAL_MS = 30 * 1000L
         private const val WATCHDOG_INTERVAL_MS = 60 * 1000L
+        private const val UPDATE_INITIAL_DELAY_MS = 30 * 1000L
+        private const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
         private const val SOFT_POWER_ON_DELAY_MS = 120L
         private const val SOFT_POWER_OFF_DELAY_MS = 340L
     }
