@@ -43,6 +43,7 @@ object EspHomeMessages {
     const val KEY_PIXEL_SHIFT_SWITCH = 3
     const val KEY_SCREEN_POWER_SWITCH = 4
     const val KEY_TOUCH_MODE_SWITCH = 5
+    const val KEY_MONOCHROME_MODE_SWITCH = 6
     const val KEY_SENSOR_APP_RAM = 10
     const val KEY_SENSOR_FREE_RAM = 11
     const val KEY_SENSOR_WIFI_RSSI = 12
@@ -213,6 +214,16 @@ object EspHomeMessages {
         w.writeStringField(3, "Touch Mode")
         w.writeStringField(4, "ha_mirror_touch_mode")
         w.writeStringField(5, "mdi:gesture-tap")
+        return w.toByteArray()
+    }
+
+    fun encodeListEntitiesMonochromeModeSwitch(): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, "monochrome_mode")
+        w.writeFixed32Field(2, KEY_MONOCHROME_MODE_SWITCH)
+        w.writeStringField(3, "Black & White Mode")
+        w.writeStringField(4, "ha_mirror_monochrome_mode")
+        w.writeStringField(5, "mdi:contrast-circle")
         return w.toByteArray()
     }
 

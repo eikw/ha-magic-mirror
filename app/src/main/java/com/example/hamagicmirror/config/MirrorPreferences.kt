@@ -61,6 +61,10 @@ class MirrorPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_TOUCH_MODE, true)
         set(value) = prefs.edit().putBoolean(KEY_TOUCH_MODE, value).apply()
 
+    var monochromeModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MONOCHROME_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_MONOCHROME_MODE, value).apply()
+
     var fontScale: Float
         get() = prefs.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.7f, 1.5f)
         set(value) = prefs.edit().putFloat(KEY_FONT_SCALE, value.coerceIn(0.7f, 1.5f)).apply()
@@ -179,6 +183,7 @@ class MirrorPreferences(context: Context) {
         private const val KEY_CLOCK_ZONE = "clock_zone"
         private const val KEY_PIXEL_SHIFT = "pixel_shift_enabled"
         private const val KEY_TOUCH_MODE = "touch_mode_enabled"
+        private const val KEY_MONOCHROME_MODE = "monochrome_mode_enabled"
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_MESSAGE_TIMEOUT_SEC = "message_timeout_sec"
         private const val KEY_MESSAGE_POSITION = "message_position"

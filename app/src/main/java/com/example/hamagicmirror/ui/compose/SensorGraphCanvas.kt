@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.hamagicmirror.ui.theme.LocalMonochromeMode
 import com.example.hamagicmirror.ui.theme.MirrorColors
 import com.example.hamagicmirror.ui.theme.MirrorTheme
 import java.util.Locale
@@ -33,6 +34,8 @@ fun SensorGraphCanvas(
     showMinMax: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val isMono = LocalMonochromeMode.current
+    val lineColor = if (isMono) MirrorColors.TextPrimary else MirrorColors.ColorGraphLine
     val path = remember { Path() }
     val density = LocalDensity.current
     val labelTextSizePx = with(density) { 11.sp.toPx() }
@@ -92,7 +95,7 @@ fun SensorGraphCanvas(
         }
         drawPath(
             path = path,
-            color = MirrorColors.TextPrimary,
+            color = lineColor,
             style = Stroke(
                 width = 2.dp.toPx(),
                 cap = StrokeCap.Round,

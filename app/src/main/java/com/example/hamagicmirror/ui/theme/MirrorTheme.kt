@@ -3,6 +3,8 @@ package com.example.hamagicmirror.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +24,27 @@ object MirrorColors {
     val WarningIcon = Color(0xFFFF6B6B)
     val WarningClose = Color(0xFFFF8A8A)
     val AccentActive = Color(0xFFFFD54F)
+
+    // Colored mode semantic accents (used when LocalMonochromeMode.current == false)
+    val ColorSun = Color(0xFFFFD54F)
+    val ColorPartlyCloudy = Color(0xFFFFE082)
+    val ColorRain = Color(0xFF4FC3F7)
+    val ColorLightning = Color(0xFFFFB74D)
+    val ColorSnow = Color(0xFFB3E5FC)
+    val ColorNight = Color(0xFF90CAF9)
+    val ColorCloud = Color(0xFFB0BEC5)
+    val ColorLightOn = Color(0xFFFFD54F)
+    val ColorAction = Color(0xFF4FC3F7)
+    val ColorClimateHeat = Color(0xFFFF8A65)
+    val ColorClimateCool = Color(0xFF4FC3F7)
+    val ColorClimateOk = Color(0xFF81C784)
+    val ColorCalendar = Color(0xFF81D4FA)
+    val ColorTodo = Color(0xFF81C784)
+    val ColorTimerActive = Color(0xFF4FC3F7)
+    val ColorTimerPaused = Color(0xFFFFD54F)
+    val ColorTimerUrgent = Color(0xFFFF7043)
+    val ColorCamera = Color(0xFFA5D6A7)
+    val ColorGraphLine = Color(0xFF4FC3F7)
 }
 
 object MirrorFonts {
@@ -46,10 +69,21 @@ private val MirrorDarkColorScheme = darkColorScheme(
     outlineVariant = MirrorColors.Divider
 )
 
+/**
+ * Indicates whether widgets should render in monochrome (black & white, current default)
+ * or allow colored variants in the future.
+ */
+val LocalMonochromeMode = staticCompositionLocalOf { true }
+
 @Composable
-fun MirrorTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = MirrorDarkColorScheme,
-        content = content
-    )
+fun MirrorTheme(
+    monochromeMode: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    CompositionLocalProvider(LocalMonochromeMode provides monochromeMode) {
+        MaterialTheme(
+            colorScheme = MirrorDarkColorScheme,
+            content = content
+        )
+    }
 }

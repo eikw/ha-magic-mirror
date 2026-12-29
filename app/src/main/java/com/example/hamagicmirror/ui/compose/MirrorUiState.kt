@@ -48,6 +48,7 @@ data class MirrorUiState(
     val clockVisible: Boolean = true,
     val clockZone: MirrorZone = MirrorZone.TOP_LEFT,
     val touchModeEnabled: Boolean = true,
+    val monochromeModeEnabled: Boolean = true,
     val fontScale: Float = 1.0f,
     val messagePosition: String = "TOP",
     val pixelShiftOffsetDp: Pair<Float, Float> = 0f to 0f,

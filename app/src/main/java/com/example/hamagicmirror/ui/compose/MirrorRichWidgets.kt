@@ -45,6 +45,7 @@ import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.ui.theme.LocalMonochromeMode
 import com.example.hamagicmirror.ui.theme.MirrorColors
 import com.example.hamagicmirror.ui.theme.MirrorFonts
 import kotlinx.coroutines.delay
@@ -276,6 +277,7 @@ fun MirrorCalendarListWidget(
             )
             return@Column
         }
+        val isMono = LocalMonochromeMode.current
         val iconName = widget.iconOverride.ifBlank { "mdi:calendar" }
         events.forEach { event ->
             Row(
@@ -286,7 +288,7 @@ fun MirrorCalendarListWidget(
                     icon = iconName,
                     iconMapper = iconMapper,
                     fontFamily = mdiFontFamily,
-                    color = MirrorColors.TextSecondary,
+                    color = if (isMono) MirrorColors.TextSecondary else MirrorColors.ColorCalendar,
                     fontSize = (18f * fontScale).sp,
                     modifier = Modifier.padding(end = 8.dp)
                 )
@@ -332,6 +334,7 @@ fun MirrorCountdownWidget(
         val shown = events.take(maxEvents)
         if (shown.isEmpty() && hideEmpty) return
 
+        val isMono = LocalMonochromeMode.current
         val dateFmt = remember { DateTimeFormatter.ofPattern("dd.MM.", Locale.GERMAN) }
         val iconName = widget.iconOverride.ifBlank { "mdi:calendar-clock" }
         Column(
@@ -358,7 +361,7 @@ fun MirrorCountdownWidget(
                         icon = iconName,
                         iconMapper = iconMapper,
                         fontFamily = mdiFontFamily,
-                        color = MirrorColors.TextSecondary,
+                        color = if (isMono) MirrorColors.TextSecondary else MirrorColors.ColorCalendar,
                         fontSize = (18f * fontScale).sp,
                         modifier = Modifier.padding(end = 8.dp)
                     )
@@ -421,6 +424,7 @@ fun MirrorWeatherWidget(
     val maxDays = widget.options["weatherDays"]?.toIntOrNull()?.coerceIn(0, 7) ?: 5
     val isHorizontal = widget.options["forecastLayout"].equals("HORIZONTAL", ignoreCase = true)
 
+    val isMono = LocalMonochromeMode.current
     val condSuffix = if (showCondition && condition.isNotBlank()) " · ${translateWeather(condition)}" else ""
     val headerText = if (widget.label.isNotEmpty()) "${widget.label} $tempStr$condSuffix" else "$tempStr$condSuffix"
 
@@ -433,7 +437,8 @@ fun MirrorWeatherWidget(
             horizontalAlignment = horizontalAlignment,
             iconMapper = iconMapper,
             mdiFontFamily = mdiFontFamily,
-            fontScale = fontScale
+            fontScale = fontScale,
+            iconColor = if (isMono) MirrorColors.TextPrimary else weatherIconColor(condition)
         )
         if (showDetails && entityState != null) {
             val parts = buildList {
@@ -472,7 +477,7 @@ fun MirrorWeatherWidget(
                             icon = WeatherParser.mapConditionToMdi(day.condition),
                             iconMapper = iconMapper,
                             fontFamily = mdiFontFamily,
-                            color = MirrorColors.TextPrimary,
+                            color = if (isMono) MirrorColors.TextPrimary else weatherIconColor(day.condition),
                             fontSize = (18f * fontScale).sp,
                             modifier = Modifier.padding(vertical = 2.dp)
                         )
@@ -499,7 +504,7 @@ fun MirrorWeatherWidget(
                         icon = WeatherParser.mapConditionToMdi(day.condition),
                         iconMapper = iconMapper,
                         fontFamily = mdiFontFamily,
-                        color = MirrorColors.TextPrimary,
+                        color = if (isMono) MirrorColors.TextPrimary else weatherIconColor(day.condition),
                         fontSize = (18f * fontScale).sp,
                         modifier = Modifier.padding(end = 10.dp)
                     )
@@ -577,11 +582,16 @@ fun MirrorTodoListWidget(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (touchModeEnabled) {
+                    val isMono = LocalMonochromeMode.current
                     MdiIcon(
                         icon = if (completed) "mdi:checkbox-marked-outline" else "mdi:checkbox-blank-outline",
                         iconMapper = iconMapper,
                         fontFamily = mdiFontFamily,
-                        color = if (completed) Color(0xFF555555) else MirrorColors.TextSecondary,
+                        color = when {
+                            completed -> Color(0xFF555555)
+                            isMono -> MirrorColors.TextSecondary
+                            else -> MirrorColors.ColorTodo
+                        },
                         fontSize = (20f * fontScale).sp,
                         fallbackText = if (completed) "☑" else "☐",
                         modifier = Modifier
@@ -744,10 +754,15 @@ private fun MirrorTimerRow(
         else -> "—"
     }
     val text = if (entry.label.isNotBlank()) "${entry.label}: $display" else display
+    val isMono = LocalMonochromeMode.current
     val isUrgent = isActive && rem != null && rem <= 10L
+    val isPaused = entry.state.equals("paused", ignoreCase = true)
     val rowColor = when {
+        isUrgent && !isMono -> MirrorColors.ColorTimerUrgent
         isUrgent -> Color(0xFFFFB74D)
+        isActive && !isMono -> MirrorColors.ColorTimerActive
         isActive -> MirrorColors.TextPrimary
+        isPaused && !isMono -> MirrorColors.ColorTimerPaused
         else -> MirrorColors.TextSecondary
     }
     MirrorItemRow(
@@ -787,7 +802,14 @@ fun MirrorActionEntityWidget(
     val icon = widget.iconOverride.ifBlank { entityState?.icon.orEmpty().ifBlank { defaultIcon } }
     val name = widget.label.ifBlank { entityState?.friendlyName.orEmpty().ifBlank { widget.entityId } }
     val text = if (isSwitch && entityState != null && showStateText) "$name: ${if (isOn) onText else offText}" else name
+    val isMono = LocalMonochromeMode.current
     val color = if (!isSwitch || isOn) MirrorColors.TextPrimary else MirrorColors.TextClose
+    val iconColor = when {
+        isMono -> color
+        isSwitch && isOn -> MirrorColors.ColorLightOn
+        !isSwitch -> MirrorColors.ColorAction
+        else -> MirrorColors.TextClose
+    }
 
     Row(
         modifier = (if (touchModeEnabled) Modifier.clickable(onClick = onTrigger) else Modifier)
@@ -798,7 +820,7 @@ fun MirrorActionEntityWidget(
             icon = icon,
             iconMapper = iconMapper,
             fontFamily = mdiFontFamily,
-            color = color,
+            color = iconColor,
             fontSize = ((if (iconOnly) 30f else 24f) * fontScale).sp,
             modifier = Modifier.padding(end = if (iconOnly) 0.dp else 10.dp)
         )
@@ -829,6 +851,14 @@ fun MirrorClimateWidget(
     val showCurrentTemp = widget.options["showCurrentTemp"] != "false"
     val tempDisplay = if (showCurrentTemp) "$cur → $targetStr $unit" else "$targetStr $unit"
 
+    val isMono = LocalMonochromeMode.current
+    val climateIconColor = when {
+        isMono -> MirrorColors.TextPrimary
+        entityState?.currentTemperature != null && entityState.currentTemperature < target - 0.1f -> MirrorColors.ColorClimateHeat
+        entityState?.currentTemperature != null && entityState.currentTemperature > target + 0.1f -> MirrorColors.ColorClimateCool
+        else -> MirrorColors.ColorClimateOk
+    }
+
     Row(
         modifier = Modifier.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -837,7 +867,7 @@ fun MirrorClimateWidget(
             icon = icon,
             iconMapper = iconMapper,
             fontFamily = mdiFontFamily,
-            color = MirrorColors.TextPrimary,
+            color = climateIconColor,
             fontSize = (24f * fontScale).sp,
             modifier = Modifier.padding(end = 8.dp)
         )
@@ -886,12 +916,14 @@ fun MirrorCameraRowWidget(
     val icon = widget.iconOverride.ifBlank { entityState?.icon.orEmpty().ifBlank { "mdi:cctv" } }
     val iconOnly = widget.options["iconOnly"] == "true"
     val popupDuration = widget.options["popupDuration"]?.toIntOrNull() ?: 20
+    val isMono = LocalMonochromeMode.current
     MirrorItemRow(
         item = MirrorItemState(text = if (iconOnly) "" else name, icon = icon),
         horizontalAlignment = horizontalAlignment,
         iconMapper = iconMapper,
         mdiFontFamily = mdiFontFamily,
         fontScale = fontScale,
+        iconColor = if (isMono) MirrorColors.TextPrimary else MirrorColors.ColorCamera,
         modifier = if (touchModeEnabled) Modifier.clickable { onClick(name, popupDuration) } else Modifier
     )
 }
@@ -920,7 +952,9 @@ fun MirrorLightRowWidget(
         isOn -> onText
         else -> offText
     }
+    val isMono = LocalMonochromeMode.current
     val color = if (isOn) MirrorColors.TextPrimary else MirrorColors.TextClose
+    val iconColor = if (isOn && !isMono) MirrorColors.ColorLightOn else color
 
     Row(
         modifier = (if (touchModeEnabled) Modifier.clickable(onClick = onToggle) else Modifier)
@@ -931,7 +965,7 @@ fun MirrorLightRowWidget(
             icon = icon,
             iconMapper = iconMapper,
             fontFamily = mdiFontFamily,
-            color = color,
+            color = iconColor,
             fontSize = ((if (iconOnly) 32f else 26f) * fontScale).sp,
             modifier = Modifier.padding(end = if (iconOnly) 0.dp else 10.dp)
         )
@@ -1089,6 +1123,17 @@ fun MirrorMediaPlayerWidget(
             }
         }
     }
+}
+
+private fun weatherIconColor(raw: String): Color = when (raw.trim().lowercase()) {
+    "sunny" -> MirrorColors.ColorSun
+    "partlycloudy" -> MirrorColors.ColorPartlyCloudy
+    "rainy", "pouring" -> MirrorColors.ColorRain
+    "lightning", "lightning-rainy" -> MirrorColors.ColorLightning
+    "snowy", "snowy-rainy", "hail" -> MirrorColors.ColorSnow
+    "clear-night" -> MirrorColors.ColorNight
+    "cloudy", "fog", "windy", "windy-variant" -> MirrorColors.ColorCloud
+    else -> MirrorColors.TextPrimary
 }
 
 private fun translateWeather(raw: String): String = when (raw.trim().lowercase()) {

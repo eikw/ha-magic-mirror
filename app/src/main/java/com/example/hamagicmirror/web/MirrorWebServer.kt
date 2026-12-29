@@ -216,6 +216,7 @@ class MirrorWebServer(
             .put("clockZone", prefs.clockZone.name)
             .put("pixelShiftEnabled", prefs.pixelShiftEnabled)
             .put("touchModeEnabled", prefs.touchModeEnabled)
+            .put("monochromeModeEnabled", prefs.monochromeModeEnabled)
             .put("fontScale", prefs.fontScale.toDouble())
             .put("messageTimeoutSeconds", prefs.messageTimeoutSeconds)
             .put("messagePosition", prefs.messagePosition)
@@ -316,6 +317,9 @@ class MirrorWebServer(
             if (obj.has("touchModeEnabled")) {
                 prefs.touchModeEnabled = obj.optBoolean("touchModeEnabled", prefs.touchModeEnabled)
             }
+            if (obj.has("monochromeModeEnabled")) {
+                prefs.monochromeModeEnabled = obj.optBoolean("monochromeModeEnabled", prefs.monochromeModeEnabled)
+            }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
             }
@@ -407,6 +411,9 @@ class MirrorWebServer(
             }
             if (obj.has("touchModeEnabled")) {
                 prefs.touchModeEnabled = obj.optBoolean("touchModeEnabled", prefs.touchModeEnabled)
+            }
+            if (obj.has("monochromeModeEnabled")) {
+                prefs.monochromeModeEnabled = obj.optBoolean("monochromeModeEnabled", prefs.monochromeModeEnabled)
             }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
@@ -655,6 +662,7 @@ class MirrorWebServer(
     <div class="row" style="margin-top:10px">
       <label><input type="checkbox" id="pixelShiftEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Burn-In-Schutz (Pixel-Shift)</label>
       <label><input type="checkbox" id="touchModeEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Touch-Modus</label>
+      <label><input type="checkbox" id="monochromeModeEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Schwarz-Weiß-Modus</label>
       <div>
         <label>Schriftgröße</label>
         <select id="fontScale" onchange="sendDisplayUpdate()">
@@ -854,6 +862,7 @@ async function sendDisplayUpdate() {
     clockZone: document.getElementById('clockZone').value,
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
     touchModeEnabled: document.getElementById('touchModeEnabled').checked,
+    monochromeModeEnabled: document.getElementById('monochromeModeEnabled').checked,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     brightness: Number(document.getElementById('brightness').value) / 100
@@ -876,6 +885,7 @@ async function syncDisplayState() {
     if (cfg.clockZone) document.getElementById('clockZone').value = cfg.clockZone;
     document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
     document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
+    document.getElementById('monochromeModeEnabled').checked = cfg.monochromeModeEnabled !== false;
     if (cfg.fontScale) document.getElementById('fontScale').value = String(cfg.fontScale);
     if (cfg.messagePosition) document.getElementById('messagePosition').value = cfg.messagePosition;
     const b = Math.round((cfg.brightness || 1) * 100);
@@ -1654,6 +1664,7 @@ async function loadConfig() {
   document.getElementById('clockZone').value = cfg.clockZone || 'TOP_LEFT';
   document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
   document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
+  document.getElementById('monochromeModeEnabled').checked = cfg.monochromeModeEnabled !== false;
   document.getElementById('fontScale').value = String(cfg.fontScale || 1);
   document.getElementById('messagePosition').value = cfg.messagePosition || 'TOP';
   if (cfg.activeProfile) document.getElementById('layoutProfile').value = cfg.activeProfile;
@@ -1688,6 +1699,7 @@ async function saveConfig() {
     clockZone: document.getElementById('clockZone').value,
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
     touchModeEnabled: document.getElementById('touchModeEnabled').checked,
+    monochromeModeEnabled: document.getElementById('monochromeModeEnabled').checked,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     activeProfile: document.getElementById('layoutProfile').value,
