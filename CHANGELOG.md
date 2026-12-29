@@ -2,6 +2,14 @@
 
 Alle nennenswerten Änderungen an **HA Magic Mirror** werden in dieser Datei dokumentiert.
 
+## [v0.4.1] - 2026-12-29
+
+### Hinzugefügt
+- **Widget-Theme-System (`Classic` & `Material Expressive`):**
+  - Globales Theme wählbar über Web-UI (`:8080`) und ESPHome Select-Entity `Widget Theme` (`widget_theme`); pro Widget überschreibbar über `options["theme"]`.
+  - `Material Expressive`-Variante für **Uhr**, **Werte (`VALUE`)**, **Wetter**, **Licht**, **Media-Player** (inkl. Play/Pause Shape-Morphing) und **Timer** – kompatibel mit Schwarz-Weiß-, Farb- und Non-Touch-Modus.
+- **Reinstall-Script:** `reinstall.sh` zur einfachen Neuinstallation per ADB (inkl. automatischer Filterung auf `device` und optionalem `--device-owner`).
+
 ## [v0.4.0] - 2026-12-29
 
 ### Hinzugefügt

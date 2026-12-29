@@ -55,6 +55,7 @@ object EspHomeMessages {
     const val KEY_FONT_SIZE_SELECT = 21
     const val KEY_MESSAGE_POSITION_SELECT = 22
     const val KEY_LAYOUT_PROFILE_SELECT = 23
+    const val KEY_WIDGET_THEME_SELECT = 24
     const val KEY_SOFT_POWER_ON_BUTTON = 30
     const val KEY_SOFT_POWER_OFF_BUTTON = 31
     const val KEY_RESTART_APP_BUTTON = 32
@@ -150,7 +151,7 @@ object EspHomeMessages {
         val w = ProtoWire.Writer()
         w.writeVarintField(1, 1) // api_version_major
         w.writeVarintField(2, 10) // api_version_minor
-        w.writeStringField(3, "ha-magic-mirror 0.4.0")
+        w.writeStringField(3, "ha-magic-mirror 0.4.1")
         w.writeStringField(4, deviceName)
         return w.toByteArray()
     }

@@ -6,6 +6,7 @@ import android.util.Base64
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.model.WidgetTheme
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -64,6 +65,10 @@ class MirrorPreferences(context: Context) {
     var monochromeModeEnabled: Boolean
         get() = prefs.getBoolean(KEY_MONOCHROME_MODE, true)
         set(value) = prefs.edit().putBoolean(KEY_MONOCHROME_MODE, value).apply()
+
+    var widgetTheme: WidgetTheme
+        get() = WidgetTheme.fromString(prefs.getString(KEY_WIDGET_THEME, WidgetTheme.CLASSIC.name))
+        set(value) = prefs.edit().putString(KEY_WIDGET_THEME, value.name).apply()
 
     var fontScale: Float
         get() = prefs.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.7f, 1.5f)
@@ -184,6 +189,7 @@ class MirrorPreferences(context: Context) {
         private const val KEY_PIXEL_SHIFT = "pixel_shift_enabled"
         private const val KEY_TOUCH_MODE = "touch_mode_enabled"
         private const val KEY_MONOCHROME_MODE = "monochrome_mode_enabled"
+        private const val KEY_WIDGET_THEME = "widget_theme"
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_MESSAGE_TIMEOUT_SEC = "message_timeout_sec"
         private const val KEY_MESSAGE_POSITION = "message_position"

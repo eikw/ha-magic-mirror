@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,8 @@ import com.example.hamagicmirror.ha.HaEntityState
 import com.example.hamagicmirror.icons.MdiIconMapper
 import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
+import com.example.hamagicmirror.model.WidgetTheme
+import com.example.hamagicmirror.ui.theme.LocalWidgetTheme
 import com.example.hamagicmirror.ui.theme.MirrorColors
 import com.example.hamagicmirror.ui.theme.MirrorFonts
 import java.util.Locale
@@ -140,6 +144,56 @@ fun MirrorValueWidget(
         else -> state?.unit.orEmpty()
     }
     val valueText = if (effectiveUnit.isNotEmpty()) "$displayState $effectiveUnit" else displayState
+    val widgetTheme = LocalWidgetTheme.current
+
+    if (widgetTheme == WidgetTheme.MATERIAL_EXPRESSIVE) {
+        val cardShape = RoundedCornerShape(20.dp)
+        Row(
+            modifier = modifier
+                .padding(vertical = 4.dp)
+                .background(MirrorColors.ExpressiveSurface, cardShape)
+                .border(1.dp, MirrorColors.ExpressiveOutline, cardShape)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size((36f * fontScale).dp)
+                        .background(MirrorColors.ExpressiveSurfaceBadge, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MdiIcon(
+                        icon = icon,
+                        iconMapper = iconMapper,
+                        fontFamily = mdiFontFamily,
+                        color = MirrorColors.TextPrimary,
+                        fontSize = (20f * fontScale).sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+            Column(horizontalAlignment = horizontalAlignment) {
+                if (widget.label.isNotEmpty()) {
+                    Text(
+                        text = widget.label,
+                        color = MirrorColors.TextSecondary,
+                        fontFamily = MirrorFonts.Light,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = (12f * fontScale).sp
+                    )
+                }
+                Text(
+                    text = valueText,
+                    color = MirrorColors.TextPrimary,
+                    fontFamily = MirrorFonts.Light,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (22f * fontScale).sp
+                )
+            }
+        }
+        return
+    }
 
     val format = widget.options["valueFormat"].orEmpty().trim().uppercase()
     if (format == "STACKED" && widget.label.isNotEmpty()) {

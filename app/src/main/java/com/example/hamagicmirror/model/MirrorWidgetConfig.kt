@@ -69,6 +69,30 @@ enum class WidgetDisplayMode {
     }
 }
 
+enum class WidgetTheme(val displayName: String) {
+    CLASSIC("Classic"),
+    MATERIAL_EXPRESSIVE("Material Expressive");
+
+    companion object {
+        fun fromString(raw: String?): WidgetTheme {
+            val trimmed = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.displayName.equals(trimmed, ignoreCase = true)
+            } ?: CLASSIC
+        }
+
+        fun fromOptionOrFallback(raw: String?, fallback: WidgetTheme): WidgetTheme {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty() || trimmed.equals("AUTO", ignoreCase = true)) return fallback
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.displayName.equals(trimmed, ignoreCase = true)
+            } ?: fallback
+        }
+    }
+}
+
 data class MirrorWidgetConfig(
     val entityId: String,
     val label: String = "",
@@ -76,7 +100,10 @@ data class MirrorWidgetConfig(
     val zone: MirrorZone = MirrorZone.TOP_RIGHT,
     val displayMode: WidgetDisplayMode = WidgetDisplayMode.AUTO,
     val options: Map<String, String> = emptyMap()
-)
+) {
+    fun resolvedTheme(globalTheme: WidgetTheme): WidgetTheme =
+        WidgetTheme.fromOptionOrFallback(options["theme"], globalTheme)
+}
 
 data class MirrorItemState(
     val text: String,

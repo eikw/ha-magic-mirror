@@ -12,6 +12,7 @@ import com.example.hamagicmirror.icons.MdiIconMapper
 import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
+import com.example.hamagicmirror.model.WidgetTheme
 
 @Immutable
 data class NotificationUiModel(
@@ -49,6 +50,7 @@ data class MirrorUiState(
     val clockZone: MirrorZone = MirrorZone.TOP_LEFT,
     val touchModeEnabled: Boolean = true,
     val monochromeModeEnabled: Boolean = true,
+    val widgetTheme: WidgetTheme = WidgetTheme.CLASSIC,
     val fontScale: Float = 1.0f,
     val messagePosition: String = "TOP",
     val pixelShiftOffsetDp: Pair<Float, Float> = 0f to 0f,

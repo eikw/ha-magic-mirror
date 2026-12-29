@@ -8,6 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import com.example.hamagicmirror.model.WidgetTheme
 
 object MirrorColors {
     val Background = Color(0xFF000000)
@@ -45,6 +46,16 @@ object MirrorColors {
     val ColorTimerUrgent = Color(0xFFFF7043)
     val ColorCamera = Color(0xFFA5D6A7)
     val ColorGraphLine = Color(0xFF4FC3F7)
+
+    // Material 3 Expressive dark tonal surface tokens (mirror-friendly low glow)
+    val ExpressiveSurface = Color(0xFF141414)
+    val ExpressiveSurfaceElevated = Color(0xFF1F1F1F)
+    val ExpressiveSurfaceBadge = Color(0xFF262626)
+    val ExpressiveOutline = Color(0xFF2F2F2F)
+    val ExpressiveMonoActiveSurface = Color(0xFF2D2D2D)
+    val ExpressiveLightOnSurface = Color(0xFF2A2411)
+    val ExpressiveLightOnBorder = Color(0xFF6B581E)
+    val ExpressiveAccentBg = Color(0xFF132630)
 }
 
 object MirrorFonts {
@@ -75,12 +86,22 @@ private val MirrorDarkColorScheme = darkColorScheme(
  */
 val LocalMonochromeMode = staticCompositionLocalOf { true }
 
+/**
+ * Provides the active widget visual theme (CLASSIC or MATERIAL_EXPRESSIVE).
+ * Individual widgets may override this via `options["theme"]`.
+ */
+val LocalWidgetTheme = staticCompositionLocalOf { WidgetTheme.CLASSIC }
+
 @Composable
 fun MirrorTheme(
     monochromeMode: Boolean = true,
+    widgetTheme: WidgetTheme = WidgetTheme.CLASSIC,
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalMonochromeMode provides monochromeMode) {
+    CompositionLocalProvider(
+        LocalMonochromeMode provides monochromeMode,
+        LocalWidgetTheme provides widgetTheme
+    ) {
         MaterialTheme(
             colorScheme = MirrorDarkColorScheme,
             content = content

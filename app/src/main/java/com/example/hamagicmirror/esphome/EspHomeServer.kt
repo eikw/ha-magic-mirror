@@ -36,6 +36,7 @@ class EspHomeServer(
     initialFontScale: Float = 1.0f,
     initialMessagePosition: String = "TOP",
     initialLayoutProfile: String = "Alltag",
+    initialWidgetTheme: String = "Classic",
     initialSpeakerVolumePercent: Float = 50f,
     private val webserverPort: Int = 0,
     private val metricsProvider: DeviceMetricsProvider? = null,
@@ -64,6 +65,7 @@ class EspHomeServer(
         fun onFontScaleChanged(scale: Float) {}
         fun onMessagePositionChanged(position: String) {}
         fun onLayoutProfileChanged(profile: String) {}
+        fun onWidgetThemeChanged(themeName: String) {}
         fun onSpeakerVolumeChanged(percent: Float) {}
         fun onCheckForAppUpdate() {}
         fun onInstallAppUpdate() {}
@@ -129,6 +131,10 @@ class EspHomeServer(
 
     @Volatile
     var layoutProfile: String = initialLayoutProfile
+        private set
+
+    @Volatile
+    var widgetTheme: String = initialWidgetTheme
         private set
 
     @Volatile
@@ -215,7 +221,8 @@ class EspHomeServer(
         newClockPosition: String = clockPosition,
         newFontScale: Float = optionToScale(fontSizeOption),
         newMessagePosition: String = messagePosition,
-        newLayoutProfile: String = layoutProfile
+        newLayoutProfile: String = layoutProfile,
+        newWidgetTheme: String = widgetTheme
     ) {
         displayEnabled = newDisplayEnabled
         brightness = newBrightness.coerceIn(0.01f, 1f)
@@ -228,6 +235,7 @@ class EspHomeServer(
         fontSizeOption = scaleToOption(newFontScale)
         messagePosition = newMessagePosition
         layoutProfile = newLayoutProfile
+        widgetTheme = newWidgetTheme
         broadcastStates()
     }
 
@@ -269,6 +277,10 @@ class EspHomeServer(
             EspHomeMessages.KEY_LAYOUT_PROFILE_SELECT,
             layoutProfile
         )
+        val widgetThemePayload = EspHomeMessages.encodeSelectState(
+            EspHomeMessages.KEY_WIDGET_THEME_SELECT,
+            widgetTheme
+        )
         val volumePayload = EspHomeMessages.encodeNumberState(
             EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER,
             speakerVolumePercent
@@ -285,6 +297,7 @@ class EspHomeServer(
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, fontSizePayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, msgPosPayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, layoutProfilePayload)
+                client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, widgetThemePayload)
                 client.send(EspHomeMessages.MSG_NUMBER_STATE_RESPONSE, volumePayload)
             }
         }
@@ -535,6 +548,17 @@ class EspHomeServer(
                             options = listOf("Alltag", "Morgen", "Nacht")
                         )
                     )
+                    send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_SELECT_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesSelect(
+                            objectId = "widget_theme",
+                            key = EspHomeMessages.KEY_WIDGET_THEME_SELECT,
+                            name = "Widget Theme",
+                            uniqueId = "ha_mirror_widget_theme",
+                            icon = "mdi:palette-outline",
+                            options = listOf("Classic", "Material Expressive")
+                        )
+                    )
                     if (metricsProvider != null) {
                         send(
                             EspHomeMessages.MSG_LIST_ENTITIES_SENSOR_RESPONSE,
@@ -674,6 +698,13 @@ class EspHomeServer(
                         )
                     )
                     send(
+                        EspHomeMessages.MSG_SELECT_STATE_RESPONSE,
+                        EspHomeMessages.encodeSelectState(
+                            EspHomeMessages.KEY_WIDGET_THEME_SELECT,
+                            widgetTheme
+                        )
+                    )
+                    send(
                         EspHomeMessages.MSG_NUMBER_STATE_RESPONSE,
                         EspHomeMessages.encodeNumberState(
                             EspHomeMessages.KEY_SPEAKER_VOLUME_NUMBER,
@@ -768,6 +799,13 @@ class EspHomeServer(
                             layoutProfile = cmd.state
                             mainHandler.post {
                                 listener.onLayoutProfileChanged(cmd.state)
+                            }
+                            broadcastStates()
+                        }
+                        EspHomeMessages.KEY_WIDGET_THEME_SELECT -> {
+                            widgetTheme = cmd.state
+                            mainHandler.post {
+                                listener.onWidgetThemeChanged(cmd.state)
                             }
                             broadcastStates()
                         }

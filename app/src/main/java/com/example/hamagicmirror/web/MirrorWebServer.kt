@@ -8,6 +8,7 @@ import com.example.hamagicmirror.ha.HaMessageParser
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.model.WidgetTheme
 import com.example.hamagicmirror.update.UpdateState
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -247,6 +248,7 @@ class MirrorWebServer(
             .put("pixelShiftEnabled", prefs.pixelShiftEnabled)
             .put("touchModeEnabled", prefs.touchModeEnabled)
             .put("monochromeModeEnabled", prefs.monochromeModeEnabled)
+            .put("widgetTheme", prefs.widgetTheme.name)
             .put("fontScale", prefs.fontScale.toDouble())
             .put("messageTimeoutSeconds", prefs.messageTimeoutSeconds)
             .put("messagePosition", prefs.messagePosition)
@@ -350,6 +352,9 @@ class MirrorWebServer(
             if (obj.has("monochromeModeEnabled")) {
                 prefs.monochromeModeEnabled = obj.optBoolean("monochromeModeEnabled", prefs.monochromeModeEnabled)
             }
+            if (obj.has("widgetTheme")) {
+                prefs.widgetTheme = WidgetTheme.fromString(obj.optString("widgetTheme"))
+            }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
             }
@@ -444,6 +449,9 @@ class MirrorWebServer(
             }
             if (obj.has("monochromeModeEnabled")) {
                 prefs.monochromeModeEnabled = obj.optBoolean("monochromeModeEnabled", prefs.monochromeModeEnabled)
+            }
+            if (obj.has("widgetTheme")) {
+                prefs.widgetTheme = WidgetTheme.fromString(obj.optString("widgetTheme"))
             }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
@@ -694,6 +702,13 @@ class MirrorWebServer(
       <label><input type="checkbox" id="touchModeEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Touch-Modus</label>
       <label><input type="checkbox" id="monochromeModeEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Schwarz-Weiß-Modus</label>
       <div>
+        <label>Widget-Theme</label>
+        <select id="widgetTheme" onchange="sendDisplayUpdate()">
+          <option value="CLASSIC">Classic</option>
+          <option value="MATERIAL_EXPRESSIVE">Material Expressive</option>
+        </select>
+      </div>
+      <div>
         <label>Schriftgröße</label>
         <select id="fontScale" onchange="sendDisplayUpdate()">
           <option value="0.82">Klein (0.82×)</option>
@@ -902,6 +917,7 @@ async function sendDisplayUpdate() {
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
     touchModeEnabled: document.getElementById('touchModeEnabled').checked,
     monochromeModeEnabled: document.getElementById('monochromeModeEnabled').checked,
+    widgetTheme: document.getElementById('widgetTheme').value,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     brightness: Number(document.getElementById('brightness').value) / 100
@@ -925,6 +941,7 @@ async function syncDisplayState() {
     document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
     document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
     document.getElementById('monochromeModeEnabled').checked = cfg.monochromeModeEnabled !== false;
+  if (cfg.widgetTheme) document.getElementById('widgetTheme').value = cfg.widgetTheme;
     if (cfg.fontScale) document.getElementById('fontScale').value = String(cfg.fontScale);
     if (cfg.messagePosition) document.getElementById('messagePosition').value = cfg.messagePosition;
     const b = Math.round((cfg.brightness || 1) * 100);
@@ -1733,6 +1750,7 @@ async function loadConfig() {
   document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
   document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
   document.getElementById('monochromeModeEnabled').checked = cfg.monochromeModeEnabled !== false;
+  if (cfg.widgetTheme) document.getElementById('widgetTheme').value = cfg.widgetTheme;
   document.getElementById('fontScale').value = String(cfg.fontScale || 1);
   document.getElementById('messagePosition').value = cfg.messagePosition || 'TOP';
   if (cfg.activeProfile) document.getElementById('layoutProfile').value = cfg.activeProfile;
@@ -1768,6 +1786,7 @@ async function saveConfig() {
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
     touchModeEnabled: document.getElementById('touchModeEnabled').checked,
     monochromeModeEnabled: document.getElementById('monochromeModeEnabled').checked,
+    widgetTheme: document.getElementById('widgetTheme').value,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     activeProfile: document.getElementById('layoutProfile').value,

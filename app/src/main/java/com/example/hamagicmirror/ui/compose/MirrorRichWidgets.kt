@@ -1,10 +1,13 @@
 package com.example.hamagicmirror.ui.compose
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,8 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -23,11 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +53,9 @@ import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.model.WidgetTheme
 import com.example.hamagicmirror.ui.theme.LocalMonochromeMode
+import com.example.hamagicmirror.ui.theme.LocalWidgetTheme
 import com.example.hamagicmirror.ui.theme.MirrorColors
 import com.example.hamagicmirror.ui.theme.MirrorFonts
 import kotlinx.coroutines.delay
@@ -81,7 +91,10 @@ fun MirrorZoneWidgets(
     } else {
         state.widgets.filter { it.zone == zone }.forEach { widget ->
             val entityState = state.entityStates[widget.entityId]
-            when (widget.displayMode.resolve(widget.entityId)) {
+            CompositionLocalProvider(
+                LocalWidgetTheme provides widget.resolvedTheme(state.widgetTheme)
+            ) {
+                when (widget.displayMode.resolve(widget.entityId)) {
                 WidgetDisplayMode.CALENDAR_LIST -> MirrorCalendarListWidget(
                     widget = widget,
                     allEvents = state.calendarEvents[widget.entityId].orEmpty(),
@@ -204,6 +217,7 @@ fun MirrorZoneWidgets(
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale
                 )
+            }
             }
         }
     }
@@ -425,8 +439,140 @@ fun MirrorWeatherWidget(
     val isHorizontal = widget.options["forecastLayout"].equals("HORIZONTAL", ignoreCase = true)
 
     val isMono = LocalMonochromeMode.current
+    val widgetTheme = LocalWidgetTheme.current
     val condSuffix = if (showCondition && condition.isNotBlank()) " · ${translateWeather(condition)}" else ""
     val headerText = if (widget.label.isNotEmpty()) "${widget.label} $tempStr$condSuffix" else "$tempStr$condSuffix"
+
+    if (widgetTheme == WidgetTheme.MATERIAL_EXPRESSIVE) {
+        val cardShape = RoundedCornerShape(24.dp)
+        val iconColor = if (isMono) MirrorColors.TextPrimary else weatherIconColor(condition)
+        Column(
+            modifier = modifierOrDefault(Modifier)
+                .padding(top = 4.dp, bottom = 10.dp)
+                .background(MirrorColors.ExpressiveSurface, cardShape)
+                .border(1.dp, MirrorColors.ExpressiveOutline, cardShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = horizontalAlignment
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size((46f * fontScale).dp)
+                        .background(MirrorColors.ExpressiveSurfaceBadge, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MdiIcon(
+                        icon = icon,
+                        iconMapper = iconMapper,
+                        fontFamily = mdiFontFamily,
+                        color = iconColor,
+                        fontSize = (28f * fontScale).sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(horizontalAlignment = Alignment.Start) {
+                    if (widget.label.isNotEmpty() || (showCondition && condition.isNotBlank())) {
+                        val sub = buildList {
+                            if (widget.label.isNotEmpty()) add(widget.label)
+                            if (showCondition && condition.isNotBlank()) add(translateWeather(condition))
+                        }.joinToString(" · ")
+                        Text(
+                            text = sub,
+                            color = MirrorColors.TextSecondary,
+                            fontFamily = MirrorFonts.Light,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = (13f * fontScale).sp
+                        )
+                    }
+                    Text(
+                        text = tempStr,
+                        color = MirrorColors.TextPrimary,
+                        fontFamily = MirrorFonts.Light,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (32f * fontScale).sp
+                    )
+                }
+            }
+            if (showDetails && entityState != null) {
+                Row(modifier = Modifier.padding(top = 10.dp)) {
+                    entityState.windSpeed?.let { w ->
+                        val ws = if (w == w.toInt().toFloat()) "${w.toInt()}" else String.format(Locale.GERMAN, "%.1f", w)
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .background(MirrorColors.ExpressiveSurfaceElevated, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Wind $ws ${entityState.windSpeedUnit}",
+                                color = MirrorColors.TextSecondary,
+                                fontFamily = MirrorFonts.Light,
+                                fontSize = (12f * fontScale).sp
+                            )
+                        }
+                    }
+                    entityState.humidity?.let { h ->
+                        Box(
+                            modifier = Modifier
+                                .background(MirrorColors.ExpressiveSurfaceElevated, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Luftf. $h %",
+                                color = MirrorColors.TextSecondary,
+                                fontFamily = MirrorFonts.Light,
+                                fontSize = (12f * fontScale).sp
+                            )
+                        }
+                    }
+                }
+            }
+            val days = forecast.take(maxDays)
+            if (days.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    days.forEachIndexed { idx, day ->
+                        val hi = day.tempHigh?.toInt()?.let { "$it°" } ?: "—"
+                        val lo = day.tempLow?.toInt()?.let { "$it°" } ?: "—"
+                        val pillBg = if (idx == 0) MirrorColors.ExpressiveSurfaceBadge else MirrorColors.ExpressiveSurfaceElevated
+                        Column(
+                            modifier = Modifier
+                                .padding(end = if (idx < days.lastIndex) 6.dp else 0.dp)
+                                .background(pillBg, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = day.dayLabel,
+                                color = if (idx == 0) MirrorColors.TextPrimary else MirrorColors.TextSecondary,
+                                fontFamily = MirrorFonts.Light,
+                                fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = (12f * fontScale).sp
+                            )
+                            MdiIcon(
+                                icon = WeatherParser.mapConditionToMdi(day.condition),
+                                iconMapper = iconMapper,
+                                fontFamily = mdiFontFamily,
+                                color = if (isMono) MirrorColors.TextPrimary else weatherIconColor(day.condition),
+                                fontSize = (18f * fontScale).sp,
+                                modifier = Modifier.padding(vertical = 3.dp)
+                            )
+                            Text(
+                                text = "$hi/$lo",
+                                color = MirrorColors.TextPrimary,
+                                fontFamily = MirrorFonts.Light,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = (12f * fontScale).sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -755,6 +901,7 @@ private fun MirrorTimerRow(
     }
     val text = if (entry.label.isNotBlank()) "${entry.label}: $display" else display
     val isMono = LocalMonochromeMode.current
+    val widgetTheme = LocalWidgetTheme.current
     val isUrgent = isActive && rem != null && rem <= 10L
     val isPaused = entry.state.equals("paused", ignoreCase = true)
     val rowColor = when {
@@ -764,6 +911,54 @@ private fun MirrorTimerRow(
         isActive -> MirrorColors.TextPrimary
         isPaused && !isMono -> MirrorColors.ColorTimerPaused
         else -> MirrorColors.TextSecondary
+    }
+    if (widgetTheme == WidgetTheme.MATERIAL_EXPRESSIVE) {
+        Row(
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .background(MirrorColors.ExpressiveSurface, RoundedCornerShape(999.dp))
+                .border(
+                    width = 1.dp,
+                    color = if (isUrgent) rowColor else MirrorColors.ExpressiveOutline,
+                    shape = RoundedCornerShape(999.dp)
+                )
+                .padding(start = 8.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size((32f * fontScale).dp)
+                    .background(MirrorColors.ExpressiveSurfaceBadge, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                MdiIcon(
+                    icon = iconName,
+                    iconMapper = iconMapper,
+                    fontFamily = mdiFontFamily,
+                    color = rowColor,
+                    fontSize = (18f * fontScale).sp
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            if (entry.label.isNotBlank()) {
+                Text(
+                    text = entry.label,
+                    color = MirrorColors.TextSecondary,
+                    fontFamily = MirrorFonts.Light,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = (14f * fontScale).sp,
+                    modifier = Modifier.padding(end = 10.dp)
+                )
+            }
+            Text(
+                text = display,
+                color = rowColor,
+                fontFamily = MirrorFonts.Light,
+                fontWeight = FontWeight.Bold,
+                fontSize = (20f * fontScale).sp
+            )
+        }
+        return
     }
     MirrorItemRow(
         item = MirrorItemState(text = text, icon = iconName),
@@ -953,8 +1148,60 @@ fun MirrorLightRowWidget(
         else -> offText
     }
     val isMono = LocalMonochromeMode.current
+    val widgetTheme = LocalWidgetTheme.current
     val color = if (isOn) MirrorColors.TextPrimary else MirrorColors.TextClose
     val iconColor = if (isOn && !isMono) MirrorColors.ColorLightOn else color
+
+    if (widgetTheme == WidgetTheme.MATERIAL_EXPRESSIVE) {
+        val targetBg = when {
+            isOn && !isMono -> MirrorColors.ExpressiveLightOnSurface
+            isOn -> MirrorColors.ExpressiveMonoActiveSurface
+            else -> MirrorColors.ExpressiveSurface
+        }
+        val targetBorder = when {
+            isOn && !isMono -> MirrorColors.ExpressiveLightOnBorder
+            isOn -> MirrorColors.TextSecondary
+            else -> MirrorColors.ExpressiveOutline
+        }
+        val bgColor by animateColorAsState(targetBg, tween(220), label = "lightBg")
+        val borderColor by animateColorAsState(targetBorder, tween(220), label = "lightBorder")
+        Row(
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(bgColor, RoundedCornerShape(999.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+                .let { if (touchModeEnabled) it.clickable(onClick = onToggle) else it }
+                .padding(start = 8.dp, end = if (iconOnly) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size((34f * fontScale).dp)
+                    .background(MirrorColors.ExpressiveSurfaceBadge, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                MdiIcon(
+                    icon = icon,
+                    iconMapper = iconMapper,
+                    fontFamily = mdiFontFamily,
+                    color = iconColor,
+                    fontSize = (20f * fontScale).sp
+                )
+            }
+            if (!iconOnly) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = if (showStateText) "$name: $stateLabel" else name,
+                    color = color,
+                    fontFamily = MirrorFonts.Light,
+                    fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = (18f * fontScale).sp
+                )
+            }
+        }
+        return
+    }
 
     Row(
         modifier = (if (touchModeEnabled) Modifier.clickable(onClick = onToggle) else Modifier)
@@ -1022,6 +1269,149 @@ fun MirrorMediaPlayerWidget(
             "off", "standby" -> "Aus"
             else -> entityState?.state.orEmpty().ifBlank { "—" }
         }
+    }
+
+    val widgetTheme = LocalWidgetTheme.current
+    if (widgetTheme == WidgetTheme.MATERIAL_EXPRESSIVE) {
+        val cardShape = RoundedCornerShape(22.dp)
+        val coverShape = RoundedCornerShape(16.dp)
+        val playBtnCorner by animateDpAsState(
+            targetValue = if (isPlaying) 12.dp else 22.dp,
+            animationSpec = tween(220),
+            label = "playCorner"
+        )
+        Row(
+            modifier = Modifier
+                .padding(top = 6.dp, bottom = 10.dp)
+                .background(MirrorColors.ExpressiveSurface, cardShape)
+                .border(1.dp, MirrorColors.ExpressiveOutline, cardShape)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showCover) {
+                val fullUrl = resolvePictureUrl(entityState?.entityPicture.orEmpty())
+                val bmp = if (fullUrl.isNotEmpty()) coverBitmaps[fullUrl] else null
+                LaunchedEffect(fullUrl, bmp == null) {
+                    if (fullUrl.isNotEmpty() && bmp == null) onRequestCover(fullUrl)
+                }
+                val size = (coverSizeDp * fontScale).dp
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(size)
+                            .clip(coverShape)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(size)
+                            .background(MirrorColors.ExpressiveSurfaceBadge, coverShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MdiIcon(
+                            icon = "mdi:music",
+                            iconMapper = iconMapper,
+                            fontFamily = mdiFontFamily,
+                            color = MirrorColors.TextMuted,
+                            fontSize = (28f * fontScale).sp,
+                            fallbackText = "♪"
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+            }
+
+            Column(modifier = Modifier.width((210f * fontScale).dp)) {
+                Text(
+                    text = title,
+                    color = if (isOff) MirrorColors.TextClose else MirrorColors.TextPrimary,
+                    fontFamily = MirrorFonts.Light,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (18f * fontScale).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showArtist) {
+                    Text(
+                        text = subtitle,
+                        color = MirrorColors.TextSecondary,
+                        fontFamily = MirrorFonts.Light,
+                        fontSize = (14f * fontScale).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (showControls) {
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size((34f * fontScale).dp)
+                                .clip(CircleShape)
+                                .background(MirrorColors.ExpressiveSurfaceElevated, CircleShape)
+                                .clickable { onMediaService("media_previous_track") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MdiIcon(
+                                icon = "mdi:skip-previous",
+                                iconMapper = iconMapper,
+                                fontFamily = mdiFontFamily,
+                                color = MirrorColors.TextPrimary,
+                                fontSize = (20f * fontScale).sp,
+                                fallbackText = "⏮"
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        val playBg = if (LocalMonochromeMode.current) {
+                            MirrorColors.TextPrimary
+                        } else {
+                            MirrorColors.ColorAction
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size((40f * fontScale).dp)
+                                .clip(RoundedCornerShape(playBtnCorner))
+                                .background(playBg, RoundedCornerShape(playBtnCorner))
+                                .clickable { onMediaService("media_play_pause") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MdiIcon(
+                                icon = if (isPlaying) "mdi:pause" else "mdi:play",
+                                iconMapper = iconMapper,
+                                fontFamily = mdiFontFamily,
+                                color = MirrorColors.Background,
+                                fontSize = (22f * fontScale).sp,
+                                fallbackText = if (isPlaying) "⏸" else "▶"
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size((34f * fontScale).dp)
+                                .clip(CircleShape)
+                                .background(MirrorColors.ExpressiveSurfaceElevated, CircleShape)
+                                .clickable { onMediaService("media_next_track") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MdiIcon(
+                                icon = "mdi:skip-next",
+                                iconMapper = iconMapper,
+                                fontFamily = mdiFontFamily,
+                                color = MirrorColors.TextPrimary,
+                                fontSize = (20f * fontScale).sp,
+                                fallbackText = "⏭"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Row(
@@ -1124,6 +1514,8 @@ fun MirrorMediaPlayerWidget(
         }
     }
 }
+
+private fun modifierOrDefault(m: Modifier): Modifier = m
 
 private fun weatherIconColor(raw: String): Color = when (raw.trim().lowercase()) {
     "sunny" -> MirrorColors.ColorSun

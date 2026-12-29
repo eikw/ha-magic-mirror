@@ -74,6 +74,7 @@ import com.example.hamagicmirror.model.MirrorItemState
 import com.example.hamagicmirror.model.MirrorWidgetConfig
 import com.example.hamagicmirror.model.MirrorZone
 import com.example.hamagicmirror.model.WidgetDisplayMode
+import com.example.hamagicmirror.model.WidgetTheme
 import com.example.hamagicmirror.update.AppUpdater
 import com.example.hamagicmirror.update.UpdateState
 import com.example.hamagicmirror.web.MirrorWebServer
@@ -185,6 +186,7 @@ class MirrorActivity :
                 clockZone = prefs.clockZone,
                 touchModeEnabled = prefs.touchModeEnabled,
                 monochromeModeEnabled = prefs.monochromeModeEnabled,
+                widgetTheme = prefs.widgetTheme,
                 fontScale = prefs.fontScale,
                 messagePosition = prefs.messagePosition,
                 sampleItems = buildSampleItems(),
@@ -210,7 +212,10 @@ class MirrorActivity :
 
         setContent {
             val state by uiStateFlow.collectAsState()
-            MirrorTheme(monochromeMode = state.monochromeModeEnabled) {
+            MirrorTheme(
+                monochromeMode = state.monochromeModeEnabled,
+                widgetTheme = state.widgetTheme
+            ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     MirrorScreen(
                         state = state,
@@ -306,6 +311,7 @@ class MirrorActivity :
             initialFontScale = prefs.fontScale,
             initialMessagePosition = prefs.messagePosition,
             initialLayoutProfile = prefs.activeProfile,
+            initialWidgetTheme = prefs.widgetTheme.displayName,
             initialSpeakerVolumePercent = getSpeakerVolumePercent(),
             webserverPort = MirrorWebServer.DEFAULT_PORT,
             metricsProvider = DeviceMetricsProvider(applicationContext),
@@ -487,7 +493,8 @@ class MirrorActivity :
             newClockPosition = clockZone.name,
             newFontScale = prefs.fontScale,
             newMessagePosition = prefs.messagePosition,
-            newLayoutProfile = prefs.activeProfile
+            newLayoutProfile = prefs.activeProfile,
+            newWidgetTheme = prefs.widgetTheme.displayName
         )
     }
 
@@ -762,7 +769,8 @@ class MirrorActivity :
             newClockPosition = prefs.clockZone.name,
             newFontScale = prefs.fontScale,
             newMessagePosition = prefs.messagePosition,
-            newLayoutProfile = prefs.activeProfile
+            newLayoutProfile = prefs.activeProfile,
+            newWidgetTheme = prefs.widgetTheme.displayName
         )
     }
 
@@ -783,6 +791,11 @@ class MirrorActivity :
 
     override fun onMonochromeModeChanged(enabled: Boolean) {
         prefs.monochromeModeEnabled = enabled
+        renderAllZones()
+    }
+
+    override fun onWidgetThemeChanged(themeName: String) {
+        prefs.widgetTheme = WidgetTheme.fromString(themeName)
         renderAllZones()
     }
 
@@ -973,6 +986,7 @@ class MirrorActivity :
                 clockVisible = prefs.clockVisible,
                 touchModeEnabled = prefs.touchModeEnabled,
                 monochromeModeEnabled = prefs.monochromeModeEnabled,
+                widgetTheme = prefs.widgetTheme,
                 fontScale = prefs.fontScale,
                 messagePosition = prefs.messagePosition,
                 haConfigured = prefs.isHaConfigured(),
