@@ -42,6 +42,7 @@ object EspHomeMessages {
     const val KEY_CLOCK_SWITCH = 2
     const val KEY_PIXEL_SHIFT_SWITCH = 3
     const val KEY_SCREEN_POWER_SWITCH = 4
+    const val KEY_TOUCH_MODE_SWITCH = 5
     const val KEY_SENSOR_APP_RAM = 10
     const val KEY_SENSOR_FREE_RAM = 11
     const val KEY_SENSOR_WIFI_RSSI = 12
@@ -202,6 +203,16 @@ object EspHomeMessages {
         w.writeStringField(3, "Burn-In Protection")
         w.writeStringField(4, "ha_mirror_pixel_shift")
         w.writeStringField(5, "mdi:fit-to-screen-outline")
+        return w.toByteArray()
+    }
+
+    fun encodeListEntitiesTouchModeSwitch(): ByteArray {
+        val w = ProtoWire.Writer()
+        w.writeStringField(1, "touch_mode")
+        w.writeFixed32Field(2, KEY_TOUCH_MODE_SWITCH)
+        w.writeStringField(3, "Touch Mode")
+        w.writeStringField(4, "ha_mirror_touch_mode")
+        w.writeStringField(5, "mdi:gesture-tap")
         return w.toByteArray()
     }
 

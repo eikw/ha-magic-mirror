@@ -29,6 +29,7 @@ class EspHomeServer(
     initialClockVisible: Boolean,
     initialScreenPowerEnabled: Boolean = true,
     initialPixelShiftEnabled: Boolean = true,
+    initialTouchModeEnabled: Boolean = true,
     initialClockPosition: String = "TOP_LEFT",
     initialFontScale: Float = 1.0f,
     initialMessagePosition: String = "TOP",
@@ -55,6 +56,7 @@ class EspHomeServer(
         fun onShutdownDevice() {}
         fun onClockVisibleChanged(visible: Boolean)
         fun onPixelShiftChanged(enabled: Boolean) {}
+        fun onTouchModeChanged(enabled: Boolean) {}
         fun onClockPositionChanged(zoneName: String) {}
         fun onFontScaleChanged(scale: Float) {}
         fun onMessagePositionChanged(position: String) {}
@@ -98,6 +100,10 @@ class EspHomeServer(
 
     @Volatile
     var pixelShiftEnabled: Boolean = initialPixelShiftEnabled
+        private set
+
+    @Volatile
+    var touchModeEnabled: Boolean = initialTouchModeEnabled
         private set
 
     @Volatile
@@ -192,6 +198,7 @@ class EspHomeServer(
         newClockVisible: Boolean,
         newScreenPowerEnabled: Boolean = screenPowerEnabled,
         newPixelShiftEnabled: Boolean = pixelShiftEnabled,
+        newTouchModeEnabled: Boolean = touchModeEnabled,
         newClockPosition: String = clockPosition,
         newFontScale: Float = optionToScale(fontSizeOption),
         newMessagePosition: String = messagePosition,
@@ -202,6 +209,7 @@ class EspHomeServer(
         clockVisible = newClockVisible
         screenPowerEnabled = newScreenPowerEnabled
         pixelShiftEnabled = newPixelShiftEnabled
+        touchModeEnabled = newTouchModeEnabled
         clockPosition = newClockPosition
         fontSizeOption = scaleToOption(newFontScale)
         messagePosition = newMessagePosition
@@ -222,6 +230,10 @@ class EspHomeServer(
         val pixelShiftPayload = EspHomeMessages.encodeSwitchState(
             EspHomeMessages.KEY_PIXEL_SHIFT_SWITCH,
             pixelShiftEnabled
+        )
+        val touchModePayload = EspHomeMessages.encodeSwitchState(
+            EspHomeMessages.KEY_TOUCH_MODE_SWITCH,
+            touchModeEnabled
         )
         val clockPosPayload = EspHomeMessages.encodeSelectState(
             EspHomeMessages.KEY_CLOCK_POSITION_SELECT,
@@ -249,6 +261,7 @@ class EspHomeServer(
                 client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, screenPowerPayload)
                 client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, clockSwitchPayload)
                 client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, pixelShiftPayload)
+                client.send(EspHomeMessages.MSG_SWITCH_STATE_RESPONSE, touchModePayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, clockPosPayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, fontSizePayload)
                 client.send(EspHomeMessages.MSG_SELECT_STATE_RESPONSE, msgPosPayload)
@@ -427,6 +440,10 @@ class EspHomeServer(
                         EspHomeMessages.encodeListEntitiesPixelShiftSwitch()
                     )
                     send(
+                        EspHomeMessages.MSG_LIST_ENTITIES_SWITCH_RESPONSE,
+                        EspHomeMessages.encodeListEntitiesTouchModeSwitch()
+                    )
+                    send(
                         EspHomeMessages.MSG_LIST_ENTITIES_SELECT_RESPONSE,
                         EspHomeMessages.encodeListEntitiesSelect(
                             objectId = "clock_position",
@@ -563,6 +580,13 @@ class EspHomeServer(
                         )
                     )
                     send(
+                        EspHomeMessages.MSG_SWITCH_STATE_RESPONSE,
+                        EspHomeMessages.encodeSwitchState(
+                            EspHomeMessages.KEY_TOUCH_MODE_SWITCH,
+                            touchModeEnabled
+                        )
+                    )
+                    send(
                         EspHomeMessages.MSG_SELECT_STATE_RESPONSE,
                         EspHomeMessages.encodeSelectState(
                             EspHomeMessages.KEY_CLOCK_POSITION_SELECT,
@@ -635,6 +659,13 @@ class EspHomeServer(
                             pixelShiftEnabled = cmd.state
                             mainHandler.post {
                                 listener.onPixelShiftChanged(cmd.state)
+                            }
+                            broadcastStates()
+                        }
+                        EspHomeMessages.KEY_TOUCH_MODE_SWITCH -> {
+                            touchModeEnabled = cmd.state
+                            mainHandler.post {
+                                listener.onTouchModeChanged(cmd.state)
                             }
                             broadcastStates()
                         }

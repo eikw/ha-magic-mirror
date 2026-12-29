@@ -170,6 +170,7 @@ class MirrorActivity :
                 screenPowerEnabled = prefs.screenPowerEnabled,
                 clockVisible = prefs.clockVisible,
                 clockZone = prefs.clockZone,
+                touchModeEnabled = prefs.touchModeEnabled,
                 fontScale = prefs.fontScale,
                 messagePosition = prefs.messagePosition,
                 sampleItems = buildSampleItems(),
@@ -285,6 +286,7 @@ class MirrorActivity :
             initialClockVisible = prefs.clockVisible,
             initialScreenPowerEnabled = prefs.screenPowerEnabled,
             initialPixelShiftEnabled = prefs.pixelShiftEnabled,
+            initialTouchModeEnabled = prefs.touchModeEnabled,
             initialClockPosition = prefs.clockZone.name,
             initialFontScale = prefs.fontScale,
             initialMessagePosition = prefs.messagePosition,
@@ -458,6 +460,7 @@ class MirrorActivity :
             newClockVisible = clockVisible,
             newScreenPowerEnabled = prefs.screenPowerEnabled,
             newPixelShiftEnabled = prefs.pixelShiftEnabled,
+            newTouchModeEnabled = prefs.touchModeEnabled,
             newClockPosition = clockZone.name,
             newFontScale = prefs.fontScale,
             newMessagePosition = prefs.messagePosition,
@@ -692,6 +695,7 @@ class MirrorActivity :
                 initialClockVisible = prefs.clockVisible,
                 initialScreenPowerEnabled = prefs.screenPowerEnabled,
                 initialPixelShiftEnabled = prefs.pixelShiftEnabled,
+                initialTouchModeEnabled = prefs.touchModeEnabled,
                 initialClockPosition = prefs.clockZone.name,
                 initialFontScale = prefs.fontScale,
                 initialMessagePosition = prefs.messagePosition,
@@ -730,6 +734,7 @@ class MirrorActivity :
             newClockVisible = prefs.clockVisible,
             newScreenPowerEnabled = prefs.screenPowerEnabled,
             newPixelShiftEnabled = prefs.pixelShiftEnabled,
+            newTouchModeEnabled = prefs.touchModeEnabled,
             newClockPosition = prefs.clockZone.name,
             newFontScale = prefs.fontScale,
             newMessagePosition = prefs.messagePosition,
@@ -745,6 +750,11 @@ class MirrorActivity :
     override fun onPixelShiftChanged(enabled: Boolean) {
         prefs.pixelShiftEnabled = enabled
         schedulePixelShift()
+    }
+
+    override fun onTouchModeChanged(enabled: Boolean) {
+        prefs.touchModeEnabled = enabled
+        renderAllZones()
     }
 
     override fun onClockPositionChanged(zoneName: String) {
@@ -922,6 +932,7 @@ class MirrorActivity :
             it.copy(
                 clockZone = prefs.clockZone,
                 clockVisible = prefs.clockVisible,
+                touchModeEnabled = prefs.touchModeEnabled,
                 fontScale = prefs.fontScale,
                 messagePosition = prefs.messagePosition,
                 haConfigured = prefs.isHaConfigured(),

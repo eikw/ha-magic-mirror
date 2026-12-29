@@ -157,6 +157,7 @@ fun MirrorScreen(
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
                     onDismiss = onDismissNotification,
+                    touchModeEnabled = state.touchModeEnabled,
                     modifier = Modifier.align(
                         if (isBottom) Alignment.BottomCenter else Alignment.TopCenter
                     )
@@ -168,7 +169,8 @@ fun MirrorScreen(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
-                    onDismiss = onDismissModal
+                    onDismiss = onDismissModal,
+                    touchModeEnabled = state.touchModeEnabled
                 )
             }
         }

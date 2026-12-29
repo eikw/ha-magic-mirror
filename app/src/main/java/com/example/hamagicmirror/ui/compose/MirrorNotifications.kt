@@ -43,7 +43,8 @@ fun NotificationBannerStack(
     mdiFontFamily: FontFamily?,
     fontScale: Float,
     onDismiss: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    touchModeEnabled: Boolean = true
 ) {
     val slideOffsetPx = with(LocalDensity.current) {
         (if (isBottom) 70.dp else -70.dp).roundToPx()
@@ -80,6 +81,7 @@ fun NotificationBannerStack(
                         iconMapper = iconMapper,
                         mdiFontFamily = mdiFontFamily,
                         fontScale = fontScale,
+                        touchModeEnabled = touchModeEnabled,
                         onClick = { onDismiss(notification.id) }
                     )
                 }
@@ -94,6 +96,7 @@ private fun NotificationBannerCard(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
@@ -107,7 +110,7 @@ private fun NotificationBannerCard(
             .padding(bottom = 8.dp)
             .background(color = bgColor, shape = shape)
             .border(width = borderWidth, color = borderColor, shape = shape)
-            .clickable(onClick = onClick)
+            .let { if (touchModeEnabled) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -130,7 +133,7 @@ private fun NotificationBannerCard(
                 fontSize = ((if (notification.isWarning) 21f else 20f) * fontScale).sp
             )
         }
-        if (notification.requiresTap) {
+        if (notification.requiresTap && touchModeEnabled) {
             MdiIcon(
                 icon = "mdi:close",
                 iconMapper = iconMapper,
@@ -151,7 +154,8 @@ fun ImportantModalOverlay(
     mdiFontFamily: FontFamily?,
     fontScale: Float,
     onDismiss: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    touchModeEnabled: Boolean = true
 ) {
     if (modals.isEmpty()) return
     Box(
@@ -179,7 +183,7 @@ fun ImportantModalOverlay(
                                 .padding(bottom = 8.dp)
                                 .background(color = MirrorColors.Surface, shape = shape)
                                 .border(width = 1.dp, color = MirrorColors.Border, shape = shape)
-                                .clickable { onDismiss(modal.id) }
+                                .let { if (touchModeEnabled) it.clickable { onDismiss(modal.id) } else it }
                                 .padding(horizontal = 18.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -202,15 +206,17 @@ fun ImportantModalOverlay(
                                     fontSize = (20f * fontScale).sp
                                 )
                             }
-                            MdiIcon(
-                                icon = "mdi:close",
-                                iconMapper = iconMapper,
-                                fontFamily = mdiFontFamily,
-                                color = MirrorColors.TextClose,
-                                fontSize = (18f * fontScale).sp,
-                                fallbackText = "✕",
-                                modifier = Modifier.padding(start = 14.dp)
-                            )
+                            if (touchModeEnabled) {
+                                MdiIcon(
+                                    icon = "mdi:close",
+                                    iconMapper = iconMapper,
+                                    fontFamily = mdiFontFamily,
+                                    color = MirrorColors.TextClose,
+                                    fontSize = (18f * fontScale).sp,
+                                    fallbackText = "✕",
+                                    modifier = Modifier.padding(start = 14.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -215,6 +215,7 @@ class MirrorWebServer(
             .put("clockVisible", prefs.clockVisible)
             .put("clockZone", prefs.clockZone.name)
             .put("pixelShiftEnabled", prefs.pixelShiftEnabled)
+            .put("touchModeEnabled", prefs.touchModeEnabled)
             .put("fontScale", prefs.fontScale.toDouble())
             .put("messageTimeoutSeconds", prefs.messageTimeoutSeconds)
             .put("messagePosition", prefs.messagePosition)
@@ -312,6 +313,9 @@ class MirrorWebServer(
             if (obj.has("pixelShiftEnabled")) {
                 prefs.pixelShiftEnabled = obj.optBoolean("pixelShiftEnabled", prefs.pixelShiftEnabled)
             }
+            if (obj.has("touchModeEnabled")) {
+                prefs.touchModeEnabled = obj.optBoolean("touchModeEnabled", prefs.touchModeEnabled)
+            }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
             }
@@ -400,6 +404,9 @@ class MirrorWebServer(
             prefs.clockZone = clockZone
             if (obj.has("pixelShiftEnabled")) {
                 prefs.pixelShiftEnabled = obj.optBoolean("pixelShiftEnabled", prefs.pixelShiftEnabled)
+            }
+            if (obj.has("touchModeEnabled")) {
+                prefs.touchModeEnabled = obj.optBoolean("touchModeEnabled", prefs.touchModeEnabled)
             }
             if (obj.has("fontScale")) {
                 prefs.fontScale = obj.optDouble("fontScale", prefs.fontScale.toDouble()).toFloat()
@@ -647,6 +654,7 @@ class MirrorWebServer(
     </div>
     <div class="row" style="margin-top:10px">
       <label><input type="checkbox" id="pixelShiftEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Burn-In-Schutz (Pixel-Shift)</label>
+      <label><input type="checkbox" id="touchModeEnabled" style="width:auto" onchange="sendDisplayUpdate()"> Touch-Modus</label>
       <div>
         <label>Schriftgröße</label>
         <select id="fontScale" onchange="sendDisplayUpdate()">
@@ -845,6 +853,7 @@ async function sendDisplayUpdate() {
     clockVisible: document.getElementById('clockVisible').checked,
     clockZone: document.getElementById('clockZone').value,
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
+    touchModeEnabled: document.getElementById('touchModeEnabled').checked,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     brightness: Number(document.getElementById('brightness').value) / 100
@@ -866,6 +875,7 @@ async function syncDisplayState() {
     document.getElementById('clockVisible').checked = !!cfg.clockVisible;
     if (cfg.clockZone) document.getElementById('clockZone').value = cfg.clockZone;
     document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
+    document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
     if (cfg.fontScale) document.getElementById('fontScale').value = String(cfg.fontScale);
     if (cfg.messagePosition) document.getElementById('messagePosition').value = cfg.messagePosition;
     const b = Math.round((cfg.brightness || 1) * 100);
@@ -1643,6 +1653,7 @@ async function loadConfig() {
   document.getElementById('clockVisible').checked = !!cfg.clockVisible;
   document.getElementById('clockZone').value = cfg.clockZone || 'TOP_LEFT';
   document.getElementById('pixelShiftEnabled').checked = cfg.pixelShiftEnabled !== false;
+  document.getElementById('touchModeEnabled').checked = cfg.touchModeEnabled !== false;
   document.getElementById('fontScale').value = String(cfg.fontScale || 1);
   document.getElementById('messagePosition').value = cfg.messagePosition || 'TOP';
   if (cfg.activeProfile) document.getElementById('layoutProfile').value = cfg.activeProfile;
@@ -1676,6 +1687,7 @@ async function saveConfig() {
     clockVisible: document.getElementById('clockVisible').checked,
     clockZone: document.getElementById('clockZone').value,
     pixelShiftEnabled: document.getElementById('pixelShiftEnabled').checked,
+    touchModeEnabled: document.getElementById('touchModeEnabled').checked,
     fontScale: Number(document.getElementById('fontScale').value) || 1,
     messagePosition: document.getElementById('messagePosition').value,
     activeProfile: document.getElementById('layoutProfile').value,

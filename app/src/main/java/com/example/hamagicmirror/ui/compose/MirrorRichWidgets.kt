@@ -105,6 +105,7 @@ fun MirrorZoneWidgets(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled,
                     onCompleteItem = { itemId -> callbacks.onCompleteTodoItem(widget.entityId, itemId) }
                 )
                 WidgetDisplayMode.TIMER -> MirrorTimerWidget(
@@ -134,7 +135,8 @@ fun MirrorZoneWidgets(
                     onMediaService = { service -> callbacks.onMediaService(widget.entityId, service) },
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
-                    fontScale = state.fontScale
+                    fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled
                 )
                 WidgetDisplayMode.WEATHER -> MirrorWeatherWidget(
                     widget = widget,
@@ -151,6 +153,7 @@ fun MirrorZoneWidgets(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled,
                     onSetTemp = { temp -> callbacks.onSetClimateTemp(widget.entityId, temp) }
                 )
                 WidgetDisplayMode.ACTION_TILE -> MirrorActionEntityWidget(
@@ -159,6 +162,7 @@ fun MirrorZoneWidgets(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled,
                     onTrigger = { callbacks.onTriggerAction(widget.entityId) }
                 )
                 WidgetDisplayMode.CAMERA_POPUP -> MirrorCameraRowWidget(
@@ -168,6 +172,7 @@ fun MirrorZoneWidgets(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled,
                     onClick = { title, duration ->
                         callbacks.onShowCameraPopup(widget.entityId, title, duration)
                     }
@@ -178,6 +183,7 @@ fun MirrorZoneWidgets(
                     iconMapper = state.iconMapper,
                     mdiFontFamily = state.mdiFontFamily,
                     fontScale = state.fontScale,
+                    touchModeEnabled = state.touchModeEnabled,
                     onToggle = { callbacks.onToggleEntity(widget.entityId) }
                 )
                 WidgetDisplayMode.GRAPH -> MirrorGraphWidget(
@@ -512,6 +518,7 @@ fun MirrorTodoListWidget(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean = true,
     onCompleteItem: (String) -> Unit
 ) {
     val maxItems = widget.options["maxItems"]?.toIntOrNull()?.coerceIn(1, 100) ?: 10
@@ -559,28 +566,32 @@ fun MirrorTodoListWidget(
             val dueFormatted = item.formattedDue()
 
             Row(
-                modifier = Modifier
-                    .clickable(enabled = !completed) {
+                modifier = (if (touchModeEnabled && !completed) {
+                    Modifier.clickable {
                         optimisticDone = true
                         onCompleteItem(item.identifier())
                     }
-                    .padding(6.dp),
+                } else {
+                    Modifier
+                }).padding(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MdiIcon(
-                    icon = if (completed) "mdi:checkbox-marked-outline" else "mdi:checkbox-blank-outline",
-                    iconMapper = iconMapper,
-                    fontFamily = mdiFontFamily,
-                    color = if (completed) Color(0xFF555555) else MirrorColors.TextSecondary,
-                    fontSize = (20f * fontScale).sp,
-                    fallbackText = if (completed) "☑" else "☐",
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                )
+                if (touchModeEnabled) {
+                    MdiIcon(
+                        icon = if (completed) "mdi:checkbox-marked-outline" else "mdi:checkbox-blank-outline",
+                        iconMapper = iconMapper,
+                        fontFamily = mdiFontFamily,
+                        color = if (completed) Color(0xFF555555) else MirrorColors.TextSecondary,
+                        fontSize = (20f * fontScale).sp,
+                        fallbackText = if (completed) "☑" else "☐",
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                    )
+                }
                 Text(
                     text = item.summary,
                     color = if (completed) Color(0xFF555555) else MirrorColors.TextPrimary,
@@ -757,6 +768,7 @@ fun MirrorActionEntityWidget(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean = true,
     onTrigger: () -> Unit
 ) {
     val domain = widget.entityId.substringBefore('.', "")
@@ -778,8 +790,7 @@ fun MirrorActionEntityWidget(
     val color = if (!isSwitch || isOn) MirrorColors.TextPrimary else MirrorColors.TextClose
 
     Row(
-        modifier = Modifier
-            .clickable(onClick = onTrigger)
+        modifier = (if (touchModeEnabled) Modifier.clickable(onClick = onTrigger) else Modifier)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -804,6 +815,7 @@ fun MirrorClimateWidget(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean = true,
     onSetTemp: (Float) -> Unit
 ) {
     val unit = entityState?.temperatureUnit.orEmpty().ifBlank { "°C" }
@@ -813,7 +825,7 @@ fun MirrorClimateWidget(
     val name = widget.label.ifBlank { entityState?.friendlyName.orEmpty().ifBlank { "Klima" } }
     val icon = widget.iconOverride.ifBlank { entityState?.icon.orEmpty().ifBlank { "mdi:thermostat" } }
     val tempStep = widget.options["tempStep"]?.replace(',', '.')?.toFloatOrNull()?.coerceIn(0.1f, 5f) ?: 0.5f
-    val readOnly = widget.options["readOnly"] == "true"
+    val readOnly = widget.options["readOnly"] == "true" || !touchModeEnabled
     val showCurrentTemp = widget.options["showCurrentTemp"] != "false"
     val tempDisplay = if (showCurrentTemp) "$cur → $targetStr $unit" else "$targetStr $unit"
 
@@ -867,6 +879,7 @@ fun MirrorCameraRowWidget(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean = true,
     onClick: (title: String, durationSeconds: Int) -> Unit
 ) {
     val name = widget.label.ifBlank { entityState?.friendlyName.orEmpty().ifBlank { widget.entityId } }
@@ -879,7 +892,7 @@ fun MirrorCameraRowWidget(
         iconMapper = iconMapper,
         mdiFontFamily = mdiFontFamily,
         fontScale = fontScale,
-        modifier = Modifier.clickable { onClick(name, popupDuration) }
+        modifier = if (touchModeEnabled) Modifier.clickable { onClick(name, popupDuration) } else Modifier
     )
 }
 
@@ -890,6 +903,7 @@ fun MirrorLightRowWidget(
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
     fontScale: Float,
+    touchModeEnabled: Boolean = true,
     onToggle: () -> Unit
 ) {
     val isOn = entityState?.state.equals("on", ignoreCase = true)
@@ -909,8 +923,7 @@ fun MirrorLightRowWidget(
     val color = if (isOn) MirrorColors.TextPrimary else MirrorColors.TextClose
 
     Row(
-        modifier = Modifier
-            .clickable(onClick = onToggle)
+        modifier = (if (touchModeEnabled) Modifier.clickable(onClick = onToggle) else Modifier)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -943,7 +956,8 @@ fun MirrorMediaPlayerWidget(
     onMediaService: (String) -> Unit,
     iconMapper: MdiIconMapper?,
     mdiFontFamily: FontFamily?,
-    fontScale: Float
+    fontScale: Float,
+    touchModeEnabled: Boolean = true
 ) {
     val isPlaying = entityState?.state.equals("playing", ignoreCase = true)
     val isIdle = entityState == null ||
@@ -957,7 +971,7 @@ fun MirrorMediaPlayerWidget(
 
     val showCover = widget.options["showCover"] != "false"
     val coverSizeDp = widget.options["coverSize"]?.toIntOrNull()?.coerceIn(32, 128) ?: 72
-    val showControls = widget.options["showControls"] != "false"
+    val showControls = widget.options["showControls"] != "false" && touchModeEnabled
     val hideWhenIdle = widget.options["hideWhenIdle"] == "true"
     val showArtist = widget.options["showArtist"] != "false"
 
