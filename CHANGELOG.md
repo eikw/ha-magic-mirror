@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen an **HA Magic Mirror** werden in dieser Datei dokumentiert.
 
-## [Unreleased]
+## [v0.3.0] - 2026-12-29
 
 ### Hinzugefügt
 - **Schwarz-Weiß- / Farbmodus:** Neuer Switch (`monochromeModeEnabled`, Standard: `true`) in der Web-UI (`:8080`) und als ESPHome-Entity `Black & White Mode` (`monochrome_mode`).

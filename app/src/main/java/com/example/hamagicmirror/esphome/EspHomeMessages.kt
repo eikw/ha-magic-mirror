@@ -134,7 +134,7 @@ object EspHomeMessages {
         val w = ProtoWire.Writer()
         w.writeVarintField(1, 1) // api_version_major
         w.writeVarintField(2, 10) // api_version_minor
-        w.writeStringField(3, "ha-magic-mirror 0.2.0")
+        w.writeStringField(3, "ha-magic-mirror 0.3.0")
         w.writeStringField(4, deviceName)
         return w.toByteArray()
     }
